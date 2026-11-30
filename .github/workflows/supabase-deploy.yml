@@ -2,8 +2,9 @@ name: Deploy Supabase (migrations + edge functions)
 
 # Deploys straight from this repo, without Lovable. On every push to main it
 # applies migration files added in that push and redeploys the edge functions
-# that changed. Run it by hand (Actions → this workflow → Run workflow) to
-# deploy specific migrations/functions or to print the migration status.
+# that changed (all functions if shared code in supabase/functions/_* changed).
+# Run it by hand (Actions → this workflow → Run workflow) to deploy specific
+# migrations/functions or to print the migration status.
 #
 # Needs the repository secret SUPABASE_ACCESS_TOKEN
 # (https://supabase.com/dashboard/account/tokens).
@@ -42,6 +43,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      # Pin once you know a working CLI version, e.g. "2.40.7"
+      SUPABASE_CLI_VERSION: latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,7 +63,7 @@ jobs:
 
       - name: Deploy changes from this push
         if: github.event_name == 'push'
-        run: node scripts/supabase-deploy.mjs deploy --changed "${{ github.event.before }}..${{ github.sha }}"
+        run: node scripts/supabase-deploy.mjs deploy --yes --changed "${{ github.event.before }}..${{ github.sha }}"
 
       - name: Manual run
         if: github.event_name == 'workflow_dispatch'
@@ -74,6 +77,6 @@ jobs:
           if [ "$CMD" = "deploy" ]; then
             [ -n "$MIGRATIONS" ] && args+=(--migrations "$MIGRATIONS")
             [ -n "$FUNCTIONS" ] && args+=(--functions "$FUNCTIONS")
-            [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
+            if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); else args+=(--yes); fi
           fi
           node scripts/supabase-deploy.mjs "${args[@]}"
