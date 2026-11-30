@@ -113,6 +113,9 @@ Deno.serve(async (req) => {
     if (bErr || !batch) return json(404, { error: 'Batch not found' });
     const b = batch as Record<string, unknown>;
 
+    if (b.provider === 'efinmoney') {
+      return json(400, { error: 'eFinMoney batches are sent with the eFinMoney payroll action, not the bank payout processor.' });
+    }
     if (b.approval_state !== 'approved') {
       return json(403, { error: 'Batch is not approved yet. Complete the review/approval workflow first.' });
     }
@@ -133,6 +136,9 @@ Deno.serve(async (req) => {
     const { data: itemsRaw } = await sb
       .from('payroll_payment_items').select('*').eq('batch_id', batch_id).eq('status', 'pending');
     const items = (itemsRaw ?? []) as Array<Record<string, unknown>>;
+    if (items.some((item) => item.rail === 'wallet_efinmoney')) {
+      return json(400, { error: 'Items on the eFinMoney wallet rail must be sent through the eFinMoney payroll action.' });
+    }
 
     await sb.from('payroll_payment_batches').update({
       status: 'processing', submitted_at: new Date().toISOString(), submitted_by: userId,

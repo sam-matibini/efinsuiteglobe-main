@@ -3,6 +3,10 @@ import { supabase } from '@/integrations/supabase/client';
 import { useOrganizationContext } from './useOrganizationContext';
 import { useAuth } from './useAuth';
 import { toast } from 'sonner';
+import {
+  efinMoneyApi, EfinMoneyError, efinCountryCode, efinCountryRule, efinCurrencyForCountry,
+  efinDefaultMethod,
+} from '@/lib/efinmoney';
 
 export type PayrollBatchStatus =
   | 'draft' | 'approved' | 'processing' | 'completed' | 'partial' | 'failed' | 'cancelled';
@@ -37,6 +41,16 @@ export interface PayrollPaymentBatch {
   completed_at: string | null;
   notes: string | null;
   journal_entry_id: string | null;
+  efinmoney_batch_id: string | null;
+  efinmoney_status: string | null;
+  efinmoney_totals: Array<{ currency: string; count: number; amount: number; fees: number; debit: number }>;
+  efinmoney_approval_mode: string | null;
+  efinmoney_error: string | null;
+  efinmoney_error_code: string | null;
+  efinmoney_submitted_at: string | null;
+  efinmoney_completed_at: string | null;
+  efinmoney_last_event_at: string | null;
+  efinmoney_last_synced_at: string | null;
   created_at: string;
 }
 
@@ -55,6 +69,18 @@ export interface PayrollPaymentItem {
   provider_transfer_id: string | null;
   failure_reason: string | null;
   journal_entry_id: string | null;
+  paid_at: string | null;
+  efinmoney_item_id: string | null;
+  efinmoney_status: string | null;
+  efinmoney_fee: number | null;
+  fee_is_final: boolean;
+  country: string | null;
+  payout_method: 'bank' | 'mobile_money' | null;
+  bank_code: string | null;
+  bank_name: string | null;
+  mobile_network: string | null;
+  payout_phone: string | null;
+  employee_ref: string | null;
 }
 
 export interface CreatePayrollBatchInput {
@@ -71,6 +97,23 @@ function mask(acc: string | null | undefined): string | null {
   if (!acc) return null;
   const s = String(acc);
   return s.length <= 3 ? `***${s}` : `***${s.slice(-3)}`;
+}
+
+interface StubEmployee {
+  first_name?: string | null;
+  last_name?: string | null;
+  employee_number?: string | null;
+  email?: string | null;
+  country?: string | null;
+  phone?: string | null;
+  bank_institution?: string | null;
+  bank_transit?: string | null;
+  bank_account?: string | null;
+}
+
+function employeeOf(row: unknown): StubEmployee | null {
+  const employee = (row as { employee?: StubEmployee | StubEmployee[] | null })?.employee;
+  return Array.isArray(employee) ? employee[0] ?? null : employee ?? null;
 }
 
 /** Default employee payout rail implied by the batch provider. */
@@ -108,6 +151,14 @@ export function usePayrollPaymentBatches() {
       if (error) throw error;
       return (data ?? []) as unknown as PayrollPaymentBatch[];
     },
+    // Webhooks write the rows; polling keeps in-flight progress visible if a
+    // delivery is still on eFinMoney's retry schedule.
+    refetchInterval: (q) => {
+      const active = (q.state.data ?? []).some((b) =>
+        ['awaiting_approval', 'approved', 'processing'].includes(b.efinmoney_status ?? '') ||
+        (b.provider === 'efinmoney' && ['draft', 'approved', 'processing'].includes(b.status)));
+      return active ? 15_000 : false;
+    },
   });
 
   const create = useMutation({
@@ -117,10 +168,18 @@ export function usePayrollPaymentBatches() {
       // Pull stubs + employees for the pay run
       const { data: stubs, error: stubsErr } = await supabase
         .from('pay_stubs')
-        .select('id, employee_id, net_pay, employee:employees(id, bank_institution, bank_transit, bank_account)')
+        .select('id, employee_id, net_pay, employee:employees(id, first_name, last_name, employee_number, email, country, phone, bank_institution, bank_transit, bank_account)')
         .eq('pay_run_id', input.pay_run_id);
       if (stubsErr) throw stubsErr;
       if (!stubs || stubs.length === 0) throw new Error('No pay stubs found for this pay run');
+
+      const isEfin = input.provider === 'efinmoney';
+      const efinCountries = isEfin
+        ? [...new Set(stubs.map((r) => efinCountryCode(employeeOf(r)?.country)).filter(Boolean))]
+        : [];
+      const batchCurrency = input.currency ?? (isEfin
+        ? (efinCountries.length === 1 ? efinCurrencyForCountry(efinCountries[0]) ?? 'MULTI' : 'MULTI')
+        : 'CAD');
 
       const total = stubs.reduce((s, r) => s + Number((r as { net_pay: number }).net_pay || 0), 0);
       const batchNumber = `PAY-${input.pay_date.replace(/-/g, '')}-${Date.now().toString().slice(-6)}`;
@@ -146,7 +205,7 @@ export function usePayrollPaymentBatches() {
           pay_date: input.pay_date,
           funding_bank_account_id: input.funding_bank_account_id ?? null,
           total_net: total,
-          currency: input.currency ?? 'CAD',
+          currency: batchCurrency,
           status: 'draft',
           provider: input.provider,
           approval_state: initialState,
@@ -160,21 +219,35 @@ export function usePayrollPaymentBatches() {
 
       const defaultRail: Rail = input.default_rail ?? providerDefaultRail(input.provider);
       const items = stubs.map((r) => {
-        const emp = (r as { employee?: { bank_institution?: string | null; bank_transit?: string | null; bank_account?: string | null } }).employee;
+        const emp = employeeOf(r);
         const hasBank = !!(emp?.bank_institution && emp?.bank_transit && emp?.bank_account);
         // e-Transfer and wallet rails don't need bank coordinates; bank rails fall back to cheque.
         const railNeedsBank = !['wise_etransfer', 'wallet_efinmoney', 'wallet_stripe', 'wallet_paddle', 'cheque', 'manual', 'card'].includes(defaultRail);
+        const country = isEfin ? efinCountryCode(emp?.country) : null;
+        const method = isEfin ? efinDefaultMethod(country) : null;
         return {
           batch_id: (batch as { id: string }).id,
           pay_stub_id: (r as { id: string }).id,
           employee_id: (r as { employee_id: string }).employee_id,
           amount: Number((r as { net_pay: number }).net_pay || 0),
-          currency: input.currency ?? 'CAD',
+          currency: country ? efinCurrencyForCountry(country) ?? batchCurrency : batchCurrency,
           rail: (railNeedsBank && !hasBank ? 'cheque' : defaultRail) as Rail,
           destination_institution: emp?.bank_institution ?? null,
           destination_transit: emp?.bank_transit ?? null,
           destination_account_masked: mask(emp?.bank_account),
           status: 'pending',
+          // eFinMoney recipient defaults; the batch detail screen lets the
+          // employer fix bank codes / mobile-money details before sending.
+          ...(isEfin ? {
+            country,
+            payout_method: method,
+            bank_name: emp?.bank_institution ?? null,
+            mobile_network: method === 'mobile_money'
+              ? (efinCountryRule(country)?.networks[0] ?? null)
+              : null,
+            payout_phone: method === 'mobile_money' ? emp?.phone ?? null : null,
+            employee_ref: emp?.employee_number ?? null,
+          } : {}),
         };
       });
 
@@ -193,20 +266,61 @@ export function usePayrollPaymentBatches() {
 
   const process = useMutation({
     mutationFn: async (batchId: string) => {
+      const batch = query.data?.find((b) => b.id === batchId);
+      if (batch?.provider === 'efinmoney') {
+        if (!orgId) throw new Error('No organization');
+        return efinMoneyApi.submitPayrollBatch(orgId, batchId);
+      }
       const { data, error } = await supabase.functions.invoke('treasury-pay-payroll-batch', {
         body: { batch_id: batchId },
       });
       if (error) throw error;
       return data;
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['payroll-payment-batches', orgId] });
-      toast.success('Payroll batch processed');
+      queryClient.invalidateQueries({ queryKey: ['payroll-payment-items'] });
+      if ((result as { status?: string })?.status === 'awaiting_approval') {
+        toast.success('Sent to eFinMoney — waiting for the employer to approve');
+      } else {
+        toast.success('Payroll batch processed');
+      }
     },
-    onError: (e: Error) => toast.error(`Failed: ${e.message}`),
+    onError: (e: Error | EfinMoneyError) => {
+      if (e instanceof EfinMoneyError && e.problems?.length) {
+        toast.error(`${e.message}: ${e.problems.join('; ')}`);
+      } else {
+        toast.error(`Failed: ${e.message}`);
+      }
+    },
   });
 
-  return { batches: query.data ?? [], isLoading: query.isLoading, create, process };
+  const syncEfinMoney = useMutation({
+    mutationFn: (batchId: string) => {
+      if (!orgId) throw new Error('No organization');
+      return efinMoneyApi.syncPayrollBatch(orgId, batchId);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['payroll-payment-batches', orgId] });
+      queryClient.invalidateQueries({ queryKey: ['payroll-payment-items'] });
+      toast.success('eFinMoney status refreshed');
+    },
+    onError: (e: Error) => toast.error(`Could not sync: ${e.message}`),
+  });
+
+  const cancelEfinMoney = useMutation({
+    mutationFn: (batchId: string) => {
+      if (!orgId) throw new Error('No organization');
+      return efinMoneyApi.cancelPayrollBatch(orgId, batchId);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['payroll-payment-batches', orgId] });
+      toast.success('Payroll batch cancelled in eFinMoney');
+    },
+    onError: (e: Error) => toast.error(`Could not cancel: ${e.message}`),
+  });
+
+  return { batches: query.data ?? [], isLoading: query.isLoading, create, process, syncEfinMoney, cancelEfinMoney };
 }
 
 export function usePayrollPaymentItems(batchId: string | undefined) {
@@ -222,5 +336,9 @@ export function usePayrollPaymentItems(batchId: string | undefined) {
       if (error) throw error;
       return (data ?? []) as unknown as PayrollPaymentItem[];
     },
+    refetchInterval: (q) =>
+      (q.state.data ?? []).some((i) => i.status === 'processing' || ['pending', 'processing'].includes(i.efinmoney_status ?? ''))
+        ? 15_000
+        : false,
   });
 }

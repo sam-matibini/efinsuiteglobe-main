@@ -94,12 +94,14 @@ eFinMoney works the same way here as in eFinAuto. Each organization connects its
 
 The `efinmoney-webhook` function records each payment. It marks the payment link paid, inserts a `customer_payments` row, updates the invoice balance and status, and posts Dr Cash / Cr A/R. Repeated deliveries are idempotent. The settings card also shows the connected account's wallet balances and virtual accounts.
 
-- **Edge functions:** `efinmoney` handles connect, status, balances, accounts and disconnect. `efinmoney-create-payment-link` is public and makes the hosted eFinMoney page for an open payment link. `efinmoney-webhook` receives the signed events. Shared helpers are in `supabase/functions/_shared/efinmoney.ts`.
-- **Tables:** `efinmoney_links` holds the encrypted link token, one row per organization. `efinmoney_link_states` holds the state values for the connect flow. The `efinmoney_*` columns on `payment_links` come from `20261108120000_efinmoney.sql`, which also adds `efinmoney_available` to `get_public_payment_link`.
+Payroll batches with provider `efinmoney` are submitted once (`reference` = the local batch id, line `reference` = `payroll_payment_items.id`), then approved in eFinMoney by the employer (with PIN or auto-approve). eFinMoney pays each employee by bank or mobile money from the employer's wallet in that currency. Signed `payroll.item.paid` / `.failed` webhooks settle the local lines; `payroll.batch.completed` closes the batch. Bank-detail failures leave the other lines alone. Domestic CAD/USD payroll and paying into an employee's eFinMoney wallet are not supported by the partner API. The partner fee is charged to the employer on top of net pay and is stored on the line (`efinmoney_fee`). Choose the asset account that receives the Cr side of the payroll journal entry in Settings → Payments → Payroll settlement account.
+
+- **Edge functions:** `efinmoney` handles connect, status, balances, accounts and disconnect. `efinmoney-payroll` handles payroll settings, submit, sync and cancel. `efinmoney-create-payment-link` is public and makes the hosted eFinMoney page for an open payment link. `efinmoney-webhook` receives the signed payment-link and payroll events. Shared helpers are in `supabase/functions/_shared/efinmoney*.ts` and `payroll_journal.ts`.
+- **Tables:** `efinmoney_links` holds the encrypted link token, one row per organization. `efinmoney_link_states` holds the state values for the connect flow. `20261130120000_efinmoney_payroll.sql` adds partner state to `payroll_payment_batches` / `payroll_payment_items` and the `efinmoney_webhook_deliveries` de-duplication table. The `efinmoney_*` columns on `payment_links` come from `20261108120000_efinmoney.sql`, which also adds `efinmoney_available` to `get_public_payment_link`.
 
 Setup:
 
-1. Apply `supabase/migrations/20261108120000_efinmoney.sql`.
+1. Apply `supabase/migrations/20261108120000_efinmoney.sql` and `supabase/migrations/20261130120000_efinmoney_payroll.sql`.
 2. Set the secrets. Reuse the eFinAuto values for the same partner account, or generate a new 32-byte key with `openssl rand -base64 32`:
    ```bash
    supabase secrets set EFINMONEY_API_KEY=efk_live_... EFINMONEY_TOKEN_ENC_KEY=<base64 32-byte key> \
@@ -108,6 +110,7 @@ Setup:
 3. Deploy:
    ```bash
    supabase functions deploy efinmoney
+   supabase functions deploy efinmoney-payroll
    supabase functions deploy efinmoney-create-payment-link --no-verify-jwt
    supabase functions deploy efinmoney-webhook --no-verify-jwt
    ```
@@ -121,6 +124,7 @@ Setup:
    ```
    A partner account has one webhook URL. If eFinAuto already uses this API key, its webhook stops receiving events once you point the URL here. Use a separate partner API key for efinsuite, or skip this step if events should keep going to eFinAuto. Calling `PUT /v1/webhook` again also rotates the secret.
 5. To test end to end, connect an organization, open an invoice's Pay Now link, pay a small amount with eFinMoney, and confirm that the invoice shows as paid with a `Customer payment received` journal entry.
+6. For payroll, the connection must include the `payroll` scope (reconnect once if it was made before payroll existed). Pick the Payroll settlement account in Settings → Payments. Create a small batch with provider **eFinMoney Wallet**, fix each recipient's country/bank code or mobile-money network on the batch screen, then press **Send to eFinMoney**. The batch shows "Waiting for approval in eFinMoney" until the employer approves; `payroll.item.paid` and `payroll.batch.completed` then settle it. `GET /v1/payroll/batches/{id}` is the source of truth if a webhook is missed — use the Sync status button.
 
 ## What technologies are used for this project?
 

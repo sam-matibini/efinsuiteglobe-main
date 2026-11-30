@@ -8,6 +8,9 @@ import { toast } from 'sonner';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { supabase } from '@/integrations/supabase/client';
 import { useCurrentOrganization, useMyOrganizationMemberships } from '@/hooks/useOrganization';
 import {
   efinMoneyApi, EFINMONEY_CURRENCIES, type EfinMoneyAccount, type EfinMoneyBalance,
@@ -63,6 +66,8 @@ export function EfinMoneySettingsCard() {
   });
   const conn = statusQuery.data;
   const connected = conn?.status === 'connected';
+  const payrollMissing = connected && Array.isArray(conn?.scopes) && !conn.scopes.includes('payroll');
+  const payrollReady = connected && !payrollMissing;
 
   const balancesQuery = useQuery({
     queryKey: ['efinmoney', 'balances', orgId],
@@ -77,6 +82,54 @@ export function EfinMoneySettingsCard() {
     enabled: !!orgId && connected,
     staleTime: 60_000,
     retry: false,
+  });
+
+  const payrollQuery = useQuery({
+    queryKey: ['efinmoney', 'payroll-settings', orgId],
+    queryFn: () => efinMoneyApi.payrollSettings(orgId!),
+    enabled: !!orgId && payrollReady,
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const prefsQuery = useQuery({
+    queryKey: ['efinmoney', 'wallet-gl', orgId],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from('organizations').select('efinconnect_preferences').eq('id', orgId!).single();
+      return ((data as { efinconnect_preferences?: Record<string, unknown> | null } | null)
+        ?.efinconnect_preferences ?? {}) as Record<string, unknown>;
+    },
+    enabled: !!orgId && payrollReady,
+    staleTime: 60_000,
+  });
+
+  const glAccountsQuery = useQuery({
+    queryKey: ['efinmoney', 'wallet-gl-accounts', orgId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('accounts').select('id, code, name')
+        .eq('organization_id', orgId!).eq('account_type', 'asset').eq('is_active', true)
+        .order('code');
+      if (error) throw error;
+      return (data ?? []) as Array<{ id: string; code: string; name: string }>;
+    },
+    enabled: !!orgId && payrollReady,
+    staleTime: 300_000,
+  });
+
+  const saveWalletGl = useMutation({
+    mutationFn: async (accountId: string | null) => {
+      const next = { ...(prefsQuery.data ?? {}), efinmoney_wallet_gl_account_id: accountId };
+      const { error } = await supabase
+        .from('organizations').update({ efinconnect_preferences: next } as never).eq('id', orgId!);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['efinmoney', 'wallet-gl', orgId] });
+      toast.success('Payroll settlement account saved');
+    },
+    onError: (e: Error) => toast.error(e.message || 'Could not save the settlement account'),
   });
 
   // Back from the eFinMoney consent screen (see EfinMoneyCallback).
@@ -138,7 +191,9 @@ export function EfinMoneySettingsCard() {
   const badge = statusQuery.isLoading
     ? { label: 'Loading…', icon: Loader2, className: 'bg-muted text-muted-foreground', spin: true }
     : connected
-      ? { label: 'Ready to accept payments', icon: CheckCircle2, className: 'bg-emerald-500/10 text-emerald-600', spin: false }
+      ? payrollMissing
+        ? { label: 'Reconnect for payroll', icon: AlertTriangle, className: 'bg-amber-500/10 text-amber-600', spin: false }
+        : { label: 'Payments & payroll ready', icon: CheckCircle2, className: 'bg-emerald-500/10 text-emerald-600', spin: false }
       : {
           label: conn?.reconnect_required ? 'Reconnect required' : 'Not connected',
           icon: AlertTriangle,
@@ -176,6 +231,11 @@ export function EfinMoneySettingsCard() {
           with the journal entry (Dr Cash / Cr A/R) posted automatically. efinsuite never holds your
           money, and payment links can only collect money, not send or withdraw it.
         </p>
+        <p className="mt-2">
+          With the <b>payroll</b> scope, payroll batches can also be paid from your wallets to
+          employees' bank or mobile-money accounts in Nigeria, Ghana, Kenya, Uganda, Tanzania,
+          Zambia, Rwanda, Cameroon, Senegal and South Africa. You approve each batch in eFinMoney.
+        </p>
       </div>
 
       {statusQuery.isError && (
@@ -212,10 +272,15 @@ export function EfinMoneySettingsCard() {
         <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">
           <Info className="w-4 h-4 mt-0.5 shrink-0" />
           <p>
-            When connecting, allow <b>payment links</b> on the eFinMoney screen, or customers won't be
-            able to pay through eFinMoney. Your account also needs an active wallet in each invoice
-            currency ({EFINMONEY_CURRENCIES.join(', ')}).
+            When connecting, allow <b>payment links</b> and <b>payroll</b> on the eFinMoney screen.
+            You also need an active wallet in each invoice currency ({EFINMONEY_CURRENCIES.join(', ')})
+            and in each payroll currency you pay.
           </p>
+          {payrollMissing && (
+            <p className="mt-2 font-medium">
+              This connection was made before payroll was available. Reconnect once to enable payroll.
+            </p>
+          )}
         </div>
       )}
 
@@ -332,6 +397,56 @@ export function EfinMoneySettingsCard() {
                 })}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {connected && payrollReady && (
+        <div className="space-y-3 border-t pt-4">
+          <h3 className="text-sm font-semibold text-foreground">Payroll</h3>
+          {payrollQuery.isError ? (
+            <p className="text-sm text-destructive">
+              Could not load payroll settings: {(payrollQuery.error as Error)?.message}
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+              <div>
+                <span className="text-muted-foreground">Auto-approve: </span>
+                <span className="text-foreground">
+                  {payrollQuery.isLoading ? '…' : typeof payrollQuery.data?.auto_approve === 'boolean'
+                    ? (payrollQuery.data.auto_approve ? 'on' : 'off')
+                    : typeof payrollQuery.data?.auto_approve === 'object' && payrollQuery.data.auto_approve.enabled
+                      ? 'on' : 'off'}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Payroll wallets: </span>
+                <span className="text-foreground">
+                  {payrollQuery.isLoading ? '…'
+                    : payrollQuery.data?.wallets?.map((w) => w.currency).filter(Boolean).join(', ') || 'none'}
+                </span>
+              </div>
+            </div>
+          )}
+          <div className="max-w-md space-y-1">
+            <Label>Payroll settlement account</Label>
+            <Select
+              value={typeof prefsQuery.data?.efinmoney_wallet_gl_account_id === 'string'
+                ? prefsQuery.data.efinmoney_wallet_gl_account_id as string : 'none'}
+              onValueChange={(v) => saveWalletGl.mutate(v === 'none' ? null : v)}
+              disabled={saveWalletGl.isPending}
+            >
+              <SelectTrigger><SelectValue placeholder="Choose an asset account" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Not configured</SelectItem>
+                {(glAccountsQuery.data ?? []).map((a) => (
+                  <SelectItem key={a.id} value={a.id}>{a.code} · {a.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              When a payroll line is paid, efinsuite posts Dr Wages Payable / Cr this account.
+            </p>
           </div>
         </div>
       )}

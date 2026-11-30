@@ -207,6 +207,9 @@ verify_jwt = false
 [functions.efinmoney]
 verify_jwt = true
 
+[functions.efinmoney-payroll]
+verify_jwt = true
+
 [functions.efinmoney-create-payment-link]
 verify_jwt = false
 

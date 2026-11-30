@@ -1,7 +1,6 @@
 // eFinMoney webhook receiver (ported from eFinAuto). This is the SOURCE OF
-// TRUTH for recording an eFinMoney payment: the payer's browser may never
-// come back to efinsuite, but eFinMoney always delivers (and retries) the
-// webhook.
+// TRUTH for eFinMoney payments: the payer's browser may never come back to
+// efinsuite, but eFinMoney always delivers (and retries) the webhook.
 //
 // Required secrets:
 //   EFINMONEY_WEBHOOK_SECRET  (whsec_... returned once by PUT /v1/webhook)
@@ -14,11 +13,18 @@
 //   payment_link.cancelled    "Pay with eFinMoney" click makes a fresh one.
 //   payment_link.failed       The efinsuite link itself stays open: the payer
 //                             can still pay another way.
+//   payroll.batch.*         → mirror partner batch state (approval, cancel,
+//                             retry, completion) onto payroll_payment_batches.
+//   payroll.item.paid       → settle a payroll line, post its journal entry.
+//   payroll.item.failed     → record the partner failure reason.
 //   webhook.test            → acknowledge
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { verifyEfinSignature } from "../_shared/efinmoney.ts";
+import { localBatchStatus, localItemStatus } from "../_shared/efinmoney-payroll.ts";
+import { postEfinPayrollJournal } from "../_shared/payroll_journal.ts";
 import { recordInvoicePayment } from "../_shared/invoice_payment.ts";
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
 const corsHeaders: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -53,11 +59,230 @@ interface EfinPaymentLink {
   paid_at?: string | null;
 }
 
+interface EfinEvent {
+  id?: string;
+  type: string;
+  created_at?: string;
+  data?: {
+    payment_link?: EfinPaymentLink;
+    batch?: Record<string, any>;
+    item?: Record<string, any>;
+    retried_items?: Record<string, any>[];
+    approval_mode?: string;
+    [key: string]: any;
+  };
+}
+
+type Admin = ReturnType<typeof createClient>;
+
 function isoDay(value: string) {
   const m = String(value).match(/^(\d{4}-\d{2}-\d{2})/);
   if (m) return m[1];
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? new Date().toISOString().slice(0, 10) : d.toISOString().slice(0, 10);
+}
+
+/** eFinMoney batch `reference` is the local batch id; `id` is the partner id. */
+async function findPayrollBatch(admin: Admin, event: EfinEvent): Promise<Record<string, any> | null> {
+  const batch = event.data?.batch;
+  const batchId = String(batch?.reference ?? event.data?.batch_reference ?? "");
+  const partnerId = String(batch?.id ?? event.data?.batch_id ?? "");
+
+  if (partnerId) {
+    const { data } = await admin.from("payroll_payment_batches").select("*")
+      .eq("efinmoney_batch_id", partnerId).maybeSingle();
+    if (data) return data as Record<string, any>;
+  }
+  if (batchId) {
+    const { data } = await admin.from("payroll_payment_batches").select("*")
+      .eq("id", batchId).maybeSingle();
+    if (data) return data as Record<string, any>;
+    const { data: byNumber } = await admin.from("payroll_payment_batches").select("*")
+      .eq("batch_number", batchId).maybeSingle();
+    if (byNumber) return byNumber as Record<string, any>;
+  }
+  return null;
+}
+
+/** Bring one partner line into local state; optionally post its journal entry. */
+async function applyPayrollItem(
+  admin: Admin,
+  batch: Record<string, any>,
+  line: Record<string, any>,
+  eventType: string,
+): Promise<boolean> {
+  let query = admin.from("payroll_payment_items").select("*");
+  if (line?.reference) query = query.eq("id", String(line.reference));
+  else if (line?.id) query = query.eq("efinmoney_item_id", String(line.id));
+  else return false;
+  const { data: item } = await query.maybeSingle();
+  if (!item) return false;
+
+  const status = localItemStatus(line?.status)
+    ?? (eventType === "payroll.item.paid" ? "completed"
+      : eventType === "payroll.item.failed" ? "failed" : null);
+  const patch: Record<string, unknown> = {};
+  if (status) patch.status = status;
+  if (line?.status) patch.efinmoney_status = line.status;
+  if (line?.id) {
+    patch.efinmoney_item_id = line.id;
+    patch.provider_transfer_id = line.id;
+  }
+  if (line?.fee !== undefined && line.fee !== null) {
+    patch.efinmoney_fee = line.fee;
+    patch.fee_is_final = line.fee_is_final === true;
+  }
+  if (line?.paid_at) patch.paid_at = line.paid_at;
+  if (line?.failure_reason) patch.failure_reason = line.failure_reason;
+  else if (status === "processing" || status === "completed") patch.failure_reason = null;
+
+  if (status === "completed" && !item.journal_entry_id) {
+    try {
+      const result = await postEfinPayrollJournal(admin, {
+        organizationId: batch.organization_id,
+        batchNumber: batch.batch_number,
+        itemId: item.id,
+        employeeName: line?.employee_name ?? "",
+        amount: Number(line?.amount ?? item.amount ?? 0),
+        paidAt: String(line?.paid_at ?? new Date().toISOString()),
+      });
+      if (result.journalEntryId) patch.journal_entry_id = result.journalEntryId;
+      if (result.skipped) {
+        patch.metadata = {
+          ...(item.metadata ?? {}),
+          efinmoney: {
+            ...((item.metadata as any)?.efinmoney ?? {}),
+            fee: line?.fee ?? null,
+            journal_skipped: result.skipped,
+          },
+        };
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      patch.metadata = {
+        ...(item.metadata ?? {}),
+        efinmoney: {
+          ...((item.metadata as any)?.efinmoney ?? {}),
+          fee: line?.fee ?? null,
+          journal_error: message,
+        },
+      };
+    }
+  }
+
+  if (Object.keys(patch).length === 0) return false;
+  const { error } = await admin.from("payroll_payment_items").update(patch).eq("id", item.id);
+  return !error;
+}
+
+async function handlePayrollEvent(admin: Admin, event: EfinEvent, deliveryId: string | null) {
+  if (deliveryId) {
+    const { data: prior } = await admin.from("efinmoney_webhook_deliveries")
+      .select("delivery_id").eq("delivery_id", deliveryId).maybeSingle();
+    if (prior) return json({ ok: true, duplicate: true });
+  }
+
+  const batch = await findPayrollBatch(admin, event);
+  const isItemEvent = event.type.startsWith("payroll.item.");
+  if (!batch && !isItemEvent) {
+    // Another partner on the same API key: acknowledge and ignore.
+    if (deliveryId) {
+      await admin.from("efinmoney_webhook_deliveries").upsert({
+        delivery_id: deliveryId,
+        event_type: event.type,
+        event_created_at: event.created_at ?? null,
+        payload: event,
+      }, { onConflict: "delivery_id", ignoreDuplicates: true });
+    }
+    return json({ ok: true, ignored: true });
+  }
+
+  const batchData = event.data?.batch ?? {};
+  const itemData = event.data?.item;
+  const now = new Date().toISOString();
+  let updated = false;
+
+  if (batch) {
+    const patch: Record<string, unknown> = {
+      efinmoney_last_event_at: event.created_at ?? now,
+    };
+    if (batchData.id) patch.efinmoney_batch_id = batchData.id;
+    if (batchData.status) patch.efinmoney_status = batchData.status;
+    if (Array.isArray(batchData.totals)) patch.efinmoney_totals = batchData.totals;
+    if (batchData.approval_mode !== undefined) patch.efinmoney_approval_mode = batchData.approval_mode ?? null;
+    if (batchData.approved_at) patch.efinmoney_approved_at = batchData.approved_at;
+    if (batchData.completed_at) patch.efinmoney_completed_at = batchData.completed_at;
+
+    // Events can arrive out of order: never let an older batch event undo a
+    // newer state (e.g. awaiting_approval arriving after completed).
+    const stale = !!event.created_at && !!batch.efinmoney_last_event_at
+      && Date.parse(event.created_at) < Date.parse(batch.efinmoney_last_event_at);
+
+    if (!stale) {
+      const internal = localBatchStatus(batchData.status);
+      if (internal) patch.status = internal;
+      if (event.type === "payroll.batch.approved") {
+        if (event.data?.approval_mode) patch.efinmoney_approval_mode = event.data.approval_mode;
+        if (!patch.efinmoney_approved_at) patch.efinmoney_approved_at = now;
+      }
+      if (event.type === "payroll.batch.rejected") {
+        patch.status = "cancelled";
+        patch.efinmoney_error = String(batchData.rejected_reason ?? "Employer rejected the payroll");
+      }
+      if (event.type === "payroll.batch.retried") {
+        patch.status = "processing";
+        const retried = new Set((event.data?.retried_items ?? []).map((line) => String(line?.reference ?? line?.id ?? "")));
+        if (retried.size) {
+          await admin.from("payroll_payment_items")
+            .update({ status: "processing", failure_reason: null })
+            .eq("batch_id", batch.id).in("id", [...retried]);
+        }
+      }
+      if (event.type === "payroll.batch.completed") {
+        patch.completed_at = batchData.completed_at ?? now;
+      }
+      const { error } = await admin.from("payroll_payment_batches").update(patch).eq("id", batch.id);
+      if (error) return json({ error: error.message }, 500);
+      updated = true;
+    }
+
+    // Full batch snapshots (webhook or sync fallback) settle any line the
+    // dedicated item events have not reached yet.
+    if (Array.isArray(batchData.items)) {
+      for (const line of batchData.items) {
+        await applyPayrollItem(admin, batch, line, event.type);
+      }
+    }
+
+    await admin.from("treasury_payment_audit").insert({
+      organization_id: batch.organization_id,
+      entity_type: "ap_batch",
+      entity_id: batch.id,
+      action: `efinmoney_${event.type}`,
+      ip_address: null,
+      before_state: { status: batch.status, efinmoney_status: batch.efinmoney_status },
+      after_state: { status: patch.status ?? batch.status, efinmoney_status: patch.efinmoney_status ?? batch.efinmoney_status },
+    });
+  }
+
+  if (isItemEvent && itemData) {
+    const targetBatch = batch ?? await findPayrollBatch(admin, event);
+    if (!targetBatch) return json({ ok: true, ignored: true });
+    updated = await applyPayrollItem(admin, targetBatch, itemData, event.type) || updated;
+  }
+
+  if (deliveryId) {
+    await admin.from("efinmoney_webhook_deliveries").upsert({
+      delivery_id: deliveryId,
+      event_type: event.type,
+      event_created_at: event.created_at ?? null,
+      batch_id: batch?.id ?? null,
+      payload: event,
+      received_at: now,
+    }, { onConflict: "delivery_id", ignoreDuplicates: true });
+  }
+
+  return json({ ok: true, updated });
 }
 
 Deno.serve(async (req: Request) => {
@@ -74,15 +299,29 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Invalid eFinMoney signature" }, 401);
   }
 
-  let event: { id?: string; type: string; data?: { payment_link?: EfinPaymentLink } };
+  let event: EfinEvent;
   try {
     event = JSON.parse(rawBody);
   } catch {
     return json({ error: "Invalid JSON payload" }, 400);
   }
+  if (!event?.type) return json({ error: "Missing event type" }, 400);
 
-  const eventId = event.id ?? req.headers.get("X-Efin-Delivery") ?? null;
+  const eventId = req.headers.get("X-Efin-Delivery") ?? event.id ?? null;
   if (event.type === "webhook.test") return json({ ok: true, test: true, event_id: eventId });
+  if (event.type.startsWith("payroll.")) {
+    try {
+      const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+      return await handlePayrollEvent(admin, event, eventId);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("efinmoney-webhook payroll error:", message);
+      // Non-2xx makes eFinMoney retry with the same delivery id.
+      return json({ error: message }, 500);
+    }
+  }
 
   const pl = event.data?.payment_link;
   if (!pl?.id) return json({ ok: true, ignored: true });
