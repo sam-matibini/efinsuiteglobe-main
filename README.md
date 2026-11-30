@@ -88,6 +88,40 @@ NOMBA_CURRENCY=CAD
 
 CRA does not publish a public transmit or Client Data Enquiry URL. An EFILE number and password, issued when the firm registers for EFILE, are not enough by themselves. Leave the three CRA URLs empty until the certification kit provides them. The app then fails closed and names the missing setting. On this desktop, put the number, password, and those addresses in `CRA EFILE.txt` and press Save CRA EFILE. The dev gateway reads that file on each request. The password is not committed and is not shown in the app.
 
+## eFinMoney payments
+
+eFinMoney works the same way here as in eFinAuto. Each organization connects its own eFinMoney account in **Settings → Payments → eFinMoney**. Only an owner or admin can connect or disconnect it. After that, every Pay Now link (`/pay/:id`, which invoices already use) shows **Pay with eFinMoney** when the link currency is CAD, USD, NGN, GHS, KES or ZMW. The customer pays on eFinMoney's hosted page by card, Interac or bank transfer, depending on currency. The money goes to the organization's own eFinMoney wallet, so efinsuite never holds tenant funds.
+
+The `efinmoney-webhook` function records each payment. It marks the payment link paid, inserts a `customer_payments` row, updates the invoice balance and status, and posts Dr Cash / Cr A/R. Repeated deliveries are idempotent. The settings card also shows the connected account's wallet balances and virtual accounts.
+
+- **Edge functions:** `efinmoney` handles connect, status, balances, accounts and disconnect. `efinmoney-create-payment-link` is public and makes the hosted eFinMoney page for an open payment link. `efinmoney-webhook` receives the signed events. Shared helpers are in `supabase/functions/_shared/efinmoney.ts`.
+- **Tables:** `efinmoney_links` holds the encrypted link token, one row per organization. `efinmoney_link_states` holds the state values for the connect flow. The `efinmoney_*` columns on `payment_links` come from `20261108120000_efinmoney.sql`, which also adds `efinmoney_available` to `get_public_payment_link`.
+
+Setup:
+
+1. Apply `supabase/migrations/20261108120000_efinmoney.sql`.
+2. Set the secrets. Reuse the eFinAuto values for the same partner account, or generate a new 32-byte key with `openssl rand -base64 32`:
+   ```bash
+   supabase secrets set EFINMONEY_API_KEY=efk_live_... EFINMONEY_TOKEN_ENC_KEY=<base64 32-byte key> \
+     EFINMONEY_ALLOWED_ORIGINS=https://<app-host>,http://localhost:8080
+   ```
+3. Deploy:
+   ```bash
+   supabase functions deploy efinmoney
+   supabase functions deploy efinmoney-create-payment-link --no-verify-jwt
+   supabase functions deploy efinmoney-webhook --no-verify-jwt
+   ```
+4. Register the webhook and store the signing secret it returns:
+   ```bash
+   BASE=https://dkdnwumllibwdlqbjkwy.supabase.co/functions/v1/partner-api
+   curl -X PUT "$BASE/v1/webhook" -H "X-API-Key: $EFINMONEY_API_KEY" -H "Content-Type: application/json" \
+     -d '{"url":"https://<project-ref>.supabase.co/functions/v1/efinmoney-webhook"}'
+   supabase secrets set EFINMONEY_WEBHOOK_SECRET=whsec_...
+   curl -X POST "$BASE/v1/webhook/test" -H "X-API-Key: $EFINMONEY_API_KEY"
+   ```
+   A partner account has one webhook URL. If eFinAuto already uses this API key, its webhook stops receiving events once you point the URL here. Use a separate partner API key for efinsuite, or skip this step if events should keep going to eFinAuto. Calling `PUT /v1/webhook` again also rotates the secret.
+5. To test end to end, connect an organization, open an invoice's Pay Now link, pay a small amount with eFinMoney, and confirm that the invoice shows as paid with a `Customer payment received` journal entry.
+
 ## What technologies are used for this project?
 
 This project is built with:

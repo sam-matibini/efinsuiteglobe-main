@@ -155,6 +155,7 @@ const EmployeeTimesheets = lazy(() => import("./pages/payroll/EmployeeTimesheets
 const TimesheetDetail = lazy(() => import("./pages/payroll/TimesheetDetail"));
 const EmployeeSelfService = lazy(() => import("./pages/payroll/EmployeeSelfService"));
 const Settings = lazy(() => import("./pages/Settings"));
+const EfinMoneyCallback = lazy(() => import("./pages/EfinMoneyCallback"));
 const ExchangeRates = lazy(() => import("./pages/ExchangeRates"));
 const CurrencyRevaluation = lazy(() => import("./pages/CurrencyRevaluation"));
 const FxGainLossReport = lazy(() => import("./pages/FxGainLossReport"));
@@ -474,6 +475,7 @@ const AppRoutes = () => {
     <Route path="/payroll/tax-slips" element={<ProtectedRoute><PageWrapper><TaxSlips /></PageWrapper></ProtectedRoute>} />
     <Route path="/payroll/roe" element={<ProtectedRoute><PageWrapper><RoeRecords /></PageWrapper></ProtectedRoute>} />
     <Route path="/settings" element={<ProtectedRoute><PageWrapper><Settings /></PageWrapper></ProtectedRoute>} />
+    <Route path="/settings/efinmoney/callback" element={<ProtectedRoute><PageWrapper><EfinMoneyCallback /></PageWrapper></ProtectedRoute>} />
     <Route path="/docsign" element={<DocSignRoute />} />
     <Route path="/communication" element={<ProtectedRoute><PageWrapper><CommunicationHub /></PageWrapper></ProtectedRoute>} />
     
