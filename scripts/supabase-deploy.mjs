@@ -1,211 +1,186 @@
 #!/usr/bin/env node
-// Deploy Supabase migrations and edge functions straight from this repo,
-// without Lovable and without the Supabase GitHub integration.
-//
-// The integration's production deploy fails with "Remote migration versions
-// not found in local migrations directory" because the live database has
-// migration versions (applied through Lovable) that have no file here. This
-// script does not need the histories to match: it applies only the migration
-// files you name that the database has not recorded yet, then records them.
-//
 // Usage:
 //   node scripts/supabase-deploy.mjs status
-//   node scripts/supabase-deploy.mjs deploy --migrations <file,...> --functions <name,...|all>
-//   node scripts/supabase-deploy.mjs deploy --changed <git-range>
-//     (--changed picks migration files added and functions touched in the range)
-//   Add --dry-run to print the plan without changing anything.
-//
-// Environment:
-//   SUPABASE_ACCESS_TOKEN  personal access token (supabase.com/dashboard/account/tokens)
-//   SUPABASE_PROJECT_REF   optional; defaults to project_id in supabase/config.toml
-
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+//   node scripts/supabase-deploy.mjs deploy [--changed <from..to>] [--migrations a.sql,b.sql]
+//                                           [--functions a,b|all] [--dry-run] [--yes]
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
-const MIGRATIONS_DIR = path.join(ROOT, 'supabase', 'migrations');
-const FUNCTIONS_DIR = path.join(ROOT, 'supabase', 'functions');
+const PROJECT_REF = process.env.SUPABASE_PROJECT_REF || 'boskmqywofwekszhgryb';
+const TOKEN = process.env.SUPABASE_ACCESS_TOKEN;
+// Pin this (e.g. "2.40.7") once you know a working version.
+const CLI_VERSION = process.env.SUPABASE_CLI_VERSION || 'latest';
+const MIGRATIONS_DIR = 'supabase/migrations';
+const FUNCTIONS_DIR = 'supabase/functions';
+const API = 'https://api.supabase.com/v1';
+const ZERO_SHA = /^0+$/;
 
-function fail(msg) {
-  console.error(`\n✖ ${msg}`);
+// ---------- helpers ----------
+function die(msg) {
+  console.error(`✖ ${msg}`);
   process.exit(1);
 }
+const csv = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
-function parseArgs(argv) {
-  const [command = 'status', ...rest] = argv;
-  const opts = { command, migrations: [], functions: [], changed: null, dryRun: false };
-  for (let i = 0; i < rest.length; i++) {
-    const a = rest[i];
-    const list = () => (rest[++i] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-    if (a === '--migrations') opts.migrations = list();
-    else if (a === '--functions') opts.functions = list();
-    else if (a === '--changed') opts.changed = rest[++i];
-    else if (a === '--dry-run') opts.dryRun = true;
-    else fail(`Unknown argument: ${a}`);
-  }
-  return opts;
+// ---------- args ----------
+const [command, ...rest] = process.argv.slice(2);
+const opts = { changed: '', migrations: '', functions: '', dryRun: false, yes: false };
+for (let i = 0; i < rest.length; i++) {
+  const a = rest[i];
+  if (a === '--dry-run') opts.dryRun = true;
+  else if (a === '--yes') opts.yes = true;
+  else if (a === '--changed') opts.changed = rest[++i] ?? '';
+  else if (a === '--migrations') opts.migrations = rest[++i] ?? '';
+  else if (a === '--functions') opts.functions = rest[++i] ?? '';
+  else die(`Unknown argument: ${a}`);
 }
+if (!['status', 'deploy'].includes(command)) die('Usage: supabase-deploy.mjs <status|deploy> [options]');
+if (!TOKEN) die('SUPABASE_ACCESS_TOKEN is not set.');
 
-function projectRef() {
-  if (process.env.SUPABASE_PROJECT_REF) return process.env.SUPABASE_PROJECT_REF;
-  const toml = readFileSync(path.join(ROOT, 'supabase', 'config.toml'), 'utf8');
-  const m = toml.match(/^project_id\s*=\s*"([^"]+)"/m);
-  if (!m) fail('Set SUPABASE_PROJECT_REF or project_id in supabase/config.toml.');
-  return m[1];
-}
-
-function token() {
-  const t = process.env.SUPABASE_ACCESS_TOKEN;
-  if (!t) fail('Set SUPABASE_ACCESS_TOKEN (create one at https://supabase.com/dashboard/account/tokens).');
-  return t;
-}
-
-async function runSql(ref, query) {
-  const res = await fetch(`https://api.supabase.com/v1/projects/${ref}/database/query`, {
+async function sql(query) {
+  const res = await fetch(`${API}/projects/${PROJECT_REF}/database/query`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token()}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ query }),
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${text}`);
+  if (!res.ok) throw new Error(`Management API ${res.status}: ${text}`);
   return text ? JSON.parse(text) : [];
 }
 
-async function remoteVersions(ref) {
-  const rows = await runSql(ref, 'select version from supabase_migrations.schema_migrations order by version');
+const versionOf = (file) => file.split('_')[0];
+const nameOf = (file) => file.replace(/^\d+_/, '').replace(/\.sql$/, '');
+
+async function recordedVersions() {
+  const rows = await sql('select version from supabase_migrations.schema_migrations');
   return new Set(rows.map((r) => String(r.version)));
 }
 
-function localMigrations() {
-  return readdirSync(MIGRATIONS_DIR)
-    .filter((f) => f.endsWith('.sql'))
-    .sort()
-    .map((file) => {
-      const [version, ...nameParts] = file.replace(/\.sql$/, '').split('_');
-      return { file, version, name: nameParts.join('_') };
-    });
-}
-
-function resolveMigration(arg) {
-  const base = path.basename(arg);
-  const match = localMigrations().find((m) => m.file === base || m.version === base || m.file === `${base}.sql`);
-  if (!match) fail(`Migration not found in supabase/migrations: ${arg}`);
-  return match;
-}
-
 function allFunctions() {
-  return readdirSync(FUNCTIONS_DIR, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && !d.name.startsWith('_') && existsSync(path.join(FUNCTIONS_DIR, d.name, 'index.ts')))
-    .map((d) => d.name);
+  return readdirSync(FUNCTIONS_DIR)
+    .filter((n) => !n.startsWith('_') && statSync(path.join(FUNCTIONS_DIR, n)).isDirectory())
+    .sort();
 }
 
-function changedInRange(range) {
-  const out = execFileSync('git', ['diff', '--name-status', '--no-renames', range, '--', 'supabase/'], { cwd: ROOT, encoding: 'utf8' });
-  const migrations = [];
-  const functions = new Set();
-  let sharedChanged = false;
-  for (const line of out.split('\n').filter(Boolean)) {
-    const [status, file] = line.split('\t');
-    const m = file.match(/^supabase\/migrations\/([^/]+\.sql)$/);
-    if (m && status === 'A') migrations.push(m[1]);
-    const f = file.match(/^supabase\/functions\/([^/]+)\//);
-    if (f && status !== 'D') {
-      if (f[1].startsWith('_')) sharedChanged = true;
-      else functions.add(f[1]);
+// ---------- selection ----------
+function resolveRange(range) {
+  let [from, to] = range.split('..');
+  if (!to) die(`Invalid range "${range}" (expected from..to).`);
+  if (!from || ZERO_SHA.test(from)) {
+    // New branch / force push: fall back to the parent of the head commit.
+    try { from = git('rev-parse', `${to}~1`); }
+    catch { die(`Cannot resolve a base for range "${range}".`); }
+    console.log(`ℹ Base commit unusable, comparing against ${from}`);
+  } else {
+    try { git('cat-file', '-e', `${from}^{commit}`); }
+    catch {
+      from = git('rev-parse', `${to}~1`);
+      console.log(`ℹ Base commit not found, using ${from}`);
     }
   }
-  if (sharedChanged) console.log('ℹ Shared function code (supabase/functions/_*) changed — redeploy dependents with --functions all if needed.');
-  return { migrations, functions: [...functions].filter((n) => allFunctions().includes(n)) };
+  return `${from}..${to}`;
 }
 
-function sqlLiteral(s) {
-  return `'${String(s).replace(/'/g, "''")}'`;
-}
+function select() {
+  let migrations = [];
+  let functions = [];
 
-async function applyMigration(ref, m, dryRun) {
-  const sql = readFileSync(path.join(MIGRATIONS_DIR, m.file), 'utf8');
-  if (dryRun) {
-    console.log(`  would apply ${m.file}`);
-    return;
-  }
-  // Sent as one simple-query batch, so Postgres runs it in a single implicit
-  // transaction: the migration and its history row land together or not at all.
-  const record = `insert into supabase_migrations.schema_migrations(version, name, statements)
-    values (${sqlLiteral(m.version)}, ${sqlLiteral(m.name)}, array[${sqlLiteral(sql)}])
-    on conflict (version) do nothing;`;
-  await runSql(ref, `${sql}\n;\n${record}`);
-  console.log(`  ✔ applied ${m.file}`);
-}
-
-function deployFunction(ref, name, dryRun) {
-  if (dryRun) {
-    console.log(`  would deploy ${name}`);
-    return;
-  }
-  const isWin = process.platform === 'win32';
-  execFileSync(isWin ? 'npx.cmd' : 'npx', ['--yes', 'supabase@latest', 'functions', 'deploy', name, '--project-ref', ref, '--use-api'], {
-    cwd: ROOT,
-    stdio: 'inherit',
-    env: process.env,
-    shell: isWin,
-  });
-  console.log(`  ✔ deployed ${name}`);
-}
-
-async function main() {
-  const opts = parseArgs(process.argv.slice(2));
-  const ref = projectRef();
-  console.log(`Supabase project: ${ref}`);
-
-  if (opts.command === 'status') {
-    const remote = await remoteVersions(ref);
-    const local = localMigrations();
-    const localSet = new Set(local.map((m) => m.version));
-    const pending = local.filter((m) => !remote.has(m.version));
-    const remoteOnly = [...remote].filter((v) => !localSet.has(v));
-    console.log(`\nLocal migration files not recorded in the database (${pending.length}):`);
-    pending.forEach((m) => console.log(`  ${m.file}`));
-    console.log(`\nDatabase versions with no local file (${remoteOnly.length}) — these block "supabase db push" and the GitHub integration:`);
-    remoteOnly.forEach((v) => console.log(`  ${v}`));
-    console.log('\nNote: a pending file may already have been applied by hand or by Lovable under another version. Read it before deploying.');
-    return;
-  }
-
-  if (opts.command !== 'deploy') fail(`Unknown command: ${opts.command}`);
-
-  let migrations = opts.migrations.map(resolveMigration);
-  let functions = opts.functions.includes('all') ? allFunctions() : opts.functions;
   if (opts.changed) {
-    const ch = changedInRange(opts.changed);
-    migrations = [...migrations, ...ch.migrations.map(resolveMigration)];
-    functions = [...new Set([...functions, ...ch.functions])];
-  }
-  for (const f of functions) if (!allFunctions().includes(f)) fail(`Edge function not found: supabase/functions/${f}`);
-  if (!migrations.length && !functions.length) {
-    console.log('Nothing to deploy.');
-    return;
-  }
+    const range = resolveRange(opts.changed);
 
-  console.log(`Selected migrations: ${migrations.map((m) => m.file).join(', ') || 'none'}`);
-  console.log(`Selected functions:  ${functions.join(', ') || 'none'}`);
+    migrations = git('diff', '--name-only', '--diff-filter=A', range, '--', MIGRATIONS_DIR)
+      .split('\n')
+      .filter((f) => f.endsWith('.sql'))
+      .map((f) => path.basename(f));
 
-  const remote = await remoteVersions(ref);
-  const toApply = migrations.filter((m) => {
-    if (remote.has(m.version)) {
-      console.log(`  • ${m.file} already recorded — skipping`);
-      return false;
+    const changedFiles = git('diff', '--name-only', '--diff-filter=ACMR', range, '--', FUNCTIONS_DIR)
+      .split('\n')
+      .filter(Boolean);
+    const topLevel = (f) => path.relative(FUNCTIONS_DIR, f).split(path.sep)[0];
+
+    if (changedFiles.some((f) => topLevel(f).startsWith('_'))) {
+      console.log('ℹ Shared function code (supabase/functions/_*) changed — deploying ALL functions.');
+      functions = allFunctions();
+    } else {
+      functions = [...new Set(changedFiles.map(topLevel))];
     }
-    return true;
+  }
+
+  if (opts.migrations) migrations = csv(opts.migrations);
+  if (opts.functions) functions = opts.functions === 'all' ? allFunctions() : csv(opts.functions);
+
+  // Drop functions that no longer exist (deleted in the push) or aren't functions.
+  functions = functions.filter((f) => {
+    const ok = existsSync(path.join(FUNCTIONS_DIR, f, 'index.ts'));
+    if (!ok) console.log(`⚠ Skipping "${f}": ${FUNCTIONS_DIR}/${f}/index.ts not found.`);
+    return ok;
   });
 
-  console.log(`\nMigrations (${toApply.length}):`);
-  for (const m of toApply) await applyMigration(ref, m, opts.dryRun);
-
-  console.log(`\nEdge functions (${functions.length}):`);
-  for (const f of functions) deployFunction(ref, f, opts.dryRun);
-
-  console.log('\nDone.');
+  return { migrations: migrations.sort(), functions: functions.sort() };
 }
 
-main().catch((e) => fail(e.message));
+// ---------- actions ----------
+async function applyMigrations(files) {
+  const recorded = await recordedVersions();
+  const todo = [];
+  for (const f of files) {
+    const file = path.join(MIGRATIONS_DIR, f);
+    if (!existsSync(file)) die(`Migration not found: ${file}`);
+    if (recorded.has(versionOf(f))) console.log(`  • ${f} already recorded — skipping`);
+    else todo.push(f);
+  }
+  console.log(`Migrations (${todo.length}):`);
+  for (const f of todo) {
+    console.log(`  → ${f}`);
+    if (opts.dryRun) continue;
+    const body = readFileSync(path.join(MIGRATIONS_DIR, f), 'utf8');
+    const tag = `m${Date.now()}`;
+    const record =
+      `insert into supabase_migrations.schema_migrations (version, name, statements) ` +
+      `values ('${versionOf(f)}', '${nameOf(f).replace(/'/g, "''")}', array[$${tag}$${body}$${tag}$])`;
+    // One request = one transaction: the SQL and its bookkeeping row succeed or fail together.
+    await sql(`${body}\n;\n${record};`);
+    console.log(`  ✔ applied ${f}`);
+  }
+}
+
+function deployFunctions(names) {
+  console.log(`Edge functions (${names.length}): ${names.join(', ') || '—'}`);
+  const failed = [];
+  for (const name of names) {
+    if (opts.dryRun) { console.log(`  → would deploy ${name}`); continue; }
+    const args = ['--yes', `supabase@${CLI_VERSION}`, 'functions', 'deploy', name,
+      '--project-ref', PROJECT_REF, '--use-api'];
+    if (opts.yes) args.push('--yes'); // this one is for the Supabase CLI, not npx
+    const r = spawnSync('npx', args, { stdio: 'inherit', env: process.env });
+    if (r.status === 0) console.log(`  ✔ deployed ${name}`);
+    else { console.error(`  ✖ failed ${name} (exit ${r.status})`); failed.push(name); }
+  }
+  if (failed.length) die(`Failed functions: ${failed.join(', ')}`);
+}
+
+// ---------- main ----------
+console.log(`Supabase project: ${PROJECT_REF}`);
+
+if (command === 'status') {
+  const recorded = await recordedVersions();
+  const local = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+  const pending = local.filter((f) => !recorded.has(versionOf(f)));
+  console.log(`Recorded: ${recorded.size} · Local: ${local.length} · Pending: ${pending.length}`);
+  pending.forEach((f) => console.log(`  • pending: ${f}`));
+  process.exit(0);
+}
+
+const { migrations, functions } = select();
+console.log(`Selected migrations: ${migrations.join(', ') || '—'}`);
+console.log(`Selected functions:  ${functions.join(', ') || '—'}`);
+
+if (!opts.yes && !opts.dryRun && !process.stdout.isTTY && (migrations.length || functions.length)) {
+  die('Refusing to deploy to production without --yes (stdout is not a terminal).');
+}
+
+await applyMigrations(migrations); // migrations first, so functions see the new schema
+deployFunctions(functions);
+console.log('✔ Done');
