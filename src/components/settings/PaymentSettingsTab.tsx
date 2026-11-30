@@ -12,6 +12,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { EmailSenderSettings } from './EmailSenderSettings';
 import { WiseInvoicePaymentsCard } from './WiseInvoicePaymentsCard';
+import { EfinMoneySettingsCard } from './EfinMoneySettingsCard';
 
 type ConnectionStatus = 'loading' | 'connected' | 'not-configured' | 'error';
 
@@ -325,6 +326,9 @@ export function PaymentSettingsTab() {
           </Button>
         </div>
       </Card>
+
+      {/* eFinMoney: customers pay into the org's own eFinMoney wallet */}
+      <EfinMoneySettingsCard />
 
       {/* Wise bank transfers (independent of Stripe) */}
       <WiseInvoicePaymentsCard />
