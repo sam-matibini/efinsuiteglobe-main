@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Loader2, CheckCircle2, XCircle, ShieldCheck, PartyPopper, Calendar, Banknote, Receipt, Landmark } from 'lucide-react';
+import { Loader2, CheckCircle2, XCircle, ShieldCheck, PartyPopper, Calendar, Banknote, Receipt, Landmark, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 
 interface PublicLink {
@@ -23,6 +23,8 @@ interface PublicLink {
   instant_method?: 'interac_etransfer' | 'card_instant_funding' | null;
   card_provider?: 'paysafe' | 'square' | null;
   square_checkout_url?: string | null;
+  /** Org has connected eFinMoney and the currency is supported. */
+  efinmoney_available?: boolean | null;
 }
 
 type PaysafeCheckoutInstance = {
@@ -355,6 +357,29 @@ export default function PayLink() {
     }
   };
 
+  /** eFinMoney hosted payment page: money goes to the merchant's eFinMoney wallet. */
+  const startEfinMoneyPayment = async () => {
+    if (!linkId) return;
+    setPaying(true);
+    try {
+      const { data, error: invErr } = await supabase.functions.invoke('efinmoney-create-payment-link', {
+        body: { payment_link_id: linkId },
+      });
+      let serverMsg: string | undefined = (data as { error?: string } | null)?.error;
+      if (!serverMsg && invErr) {
+        const ctx = (invErr as unknown as { context?: Response }).context;
+        try { serverMsg = (await ctx?.clone().json())?.error; } catch { /* ignore */ }
+      }
+      if (serverMsg || invErr) throw new Error(serverMsg || invErr!.message);
+      const url = (data as { url?: string } | null)?.url;
+      if (!url) throw new Error('eFinMoney did not return a payment page');
+      window.location.href = url;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err), { duration: 12000 });
+      setPaying(false);
+    }
+  };
+
   const startPayment = async (_cardTypeHint?: 'credit' | 'debit' | 'visa_debit') => {
     if (!linkId) return;
     if (link?.card_provider === 'square') return startSquarePayment();
@@ -650,6 +675,20 @@ export default function PayLink() {
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>Secure payment processed by {link.card_provider === 'square' ? 'Square' : 'Paysafe'}</span>
           </div>
+
+          {link.efinmoney_available && !showEftForm && (
+            <div className="space-y-2">
+              <Button onClick={startEfinMoneyPayment} disabled={paying} className="w-full" size="lg">
+                {paying ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Redirecting…</> : <><Wallet className="h-4 w-4 mr-2" />Pay with eFinMoney</>}
+              </Button>
+              <p className="text-[11px] text-center text-muted-foreground">
+                Card, Interac or bank transfer on eFinMoney's secure page
+              </p>
+              <div className="flex items-center gap-2 text-[11px] uppercase tracking-wide text-muted-foreground">
+                <span className="h-px flex-1 bg-border" />or pay here<span className="h-px flex-1 bg-border" />
+              </div>
+            </div>
+          )}
 
           {link.instant_payment && link.instant_method === 'interac_etransfer' && (
             <Button onClick={startEtransfer} disabled={paying} className="w-full" size="lg" variant="default">

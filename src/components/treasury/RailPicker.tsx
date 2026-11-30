@@ -20,7 +20,7 @@ const RAILS: Array<{ id: Rail; label: string; icon: React.ComponentType<{ classN
   { id: 'wise_etransfer', label: 'Wise e-Transfer', icon: Send, helper: 'Wise email transfer — no bank details needed' },
   { id: 'wallet_stripe', label: 'Stripe Wallet', icon: Wallet, helper: 'Draw from Stripe balance' },
   { id: 'wallet_paddle', label: 'Paddle Wallet', icon: Wallet, helper: 'Draw from Paddle balance' },
-  { id: 'wallet_efinmoney', label: 'eFinMoney Wallet', icon: Wallet, helper: 'Pay to employee eFinMoney wallet' },
+  { id: 'wallet_efinmoney', label: 'eFinMoney Wallet', icon: Wallet, helper: 'Pay by bank or mobile money from your eFinMoney wallets' },
   { id: 'cheque', label: 'Cheque', icon: ScrollText, helper: 'Printable cheque batch' },
   { id: 'manual', label: 'Manual', icon: FileText, helper: 'Outside the system' },
 ];
