@@ -1,9 +1,10 @@
-import { ReactNode, useState, useEffect } from 'react';
+import { ReactNode, useState, useEffect, Suspense } from 'react';
+import { RouteErrorBoundary } from '@/components/RouteErrorBoundary';
 import { ReadOnlyProvider } from '@/hooks/useIsReadOnly';
 import { ReadOnlyBanner } from '@/components/ui/ReadOnlyBanner';
 
 import { useEnabledModules } from '@/hooks/useEnabledModules';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Menu, Bell, Search, HelpCircle, ChevronDown, Settings, LogOut, LayoutDashboard, Receipt, BarChart3, RefreshCw } from 'lucide-react';
 import aliceAvatar from '@/assets/alice-avatar.png';
@@ -27,6 +28,12 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { CountrySelector } from './CountrySelector';
 
+const PageContentFallback = () => (
+  <div className="flex min-h-[50vh] items-center justify-center">
+    <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-primary" />
+  </div>
+);
+
 interface AppLayoutProps {
   children: ReactNode;
 }
@@ -39,6 +46,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const { isReadOnly } = useEnabledModules();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, signOut, isAdmin } = useAuth();
   const { currentOrganization } = useOrganizationContext();
   
@@ -303,7 +311,10 @@ export function AppLayout({ children }: AppLayoutProps) {
         <main className="p-3 md:p-6 pb-20 md:pb-6">
           <ReadOnlyProvider>
             {isReadOnly && <ReadOnlyBanner />}
-            {children}
+            {/* Keep the sidebar and header on screen while a page loads or if it fails. */}
+            <RouteErrorBoundary inline resetKey={location.pathname}>
+              <Suspense fallback={<PageContentFallback />}>{children}</Suspense>
+            </RouteErrorBoundary>
           </ReadOnlyProvider>
         </main>
       </div>

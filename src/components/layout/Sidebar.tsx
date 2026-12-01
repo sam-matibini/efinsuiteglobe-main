@@ -1,3 +1,4 @@
+import { preloadRoute } from '@/lib/routePreload';
 import { useState, useEffect, useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { 
@@ -443,6 +444,8 @@ export function Sidebar({ collapsed = false }: SidebarProps) {
                 ) : (
                   <Link
                     to={item.href}
+                    onMouseEnter={() => preloadRoute(item.href)}
+                    onFocus={() => preloadRoute(item.href)}
                     className={cn(
                       "nav-item",
                       isActive(item.href) && "nav-item-active"
@@ -456,6 +459,7 @@ export function Sidebar({ collapsed = false }: SidebarProps) {
                 <>
                   <button
                     onClick={locked ? openUpgrade : () => toggleExpand(item.label)}
+                    onMouseEnter={locked ? undefined : () => item.children?.forEach((c) => preloadRoute(c.href))}
                     className={cn(
                       "nav-item w-full justify-between",
                       isActive(undefined, item.children) && "text-sidebar-primary",
@@ -484,6 +488,8 @@ export function Sidebar({ collapsed = false }: SidebarProps) {
                         <Link
                           key={child.href}
                           to={child.href}
+                          onMouseEnter={() => preloadRoute(child.href)}
+                          onFocus={() => preloadRoute(child.href)}
                           className={cn(
                             "nav-item text-sm",
                             location.pathname === child.href && "nav-item-active"

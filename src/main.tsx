@@ -3,6 +3,15 @@ import { createRoot } from "react-dom/client";
 import { HelmetProvider } from "react-helmet-async";
 import App from "./App.tsx";
 import "./index.css";
+import { reloadForNewBuild } from "@/lib/lazyWithRetry";
+
+// Vite fires this when a route's JS/CSS dependencies can't be preloaded —
+// almost always because a new deployment replaced the hashed files this tab
+// was built against. Reload once to pick up the new build instead of
+// leaving a blank page.
+window.addEventListener("vite:preloadError", (event) => {
+  if (reloadForNewBuild()) event.preventDefault();
+});
 
 
 // ── Version-based update detection (user-initiated only) ───────────────────
