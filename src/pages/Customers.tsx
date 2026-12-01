@@ -106,6 +106,9 @@ export default function Customers() {
         <DropdownMenuItem onClick={() => handleViewTransactions(customer)}>
           View Transactions
         </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => navigate(`/sales/statements?customer=${customer.id}`)}>
+          Statement
+        </DropdownMenuItem>
         <DropdownMenuItem 
           className="text-destructive"
           onClick={() => confirmDelete(() => handleDelete(customer.id), { itemName: customer.name, title: 'Deactivate customer?', confirmLabel: 'Deactivate' })}

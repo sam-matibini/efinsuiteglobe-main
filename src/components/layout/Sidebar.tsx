@@ -45,6 +45,7 @@ import {
   Scale,
   Link2,
   Lock,
+  ScrollText,
 } from 'lucide-react';
 import { SubscriptionUpgradeModal } from '@/components/SubscriptionUpgradeModal';
 import type { PlanTier } from '@/config/planModuleAccess';
@@ -91,6 +92,7 @@ const getNavigation = (payrollLabels: { taxSlips: string; separationDoc: string;
       { label: 'Recurring Invoices', href: '/sales/recurring', icon: ArrowLeftRight },
       { label: 'Credit Notes', href: '/sales/credit-notes', icon: FileSpreadsheet },
       { label: 'Payments', href: '/sales/payments', icon: CreditCard },
+      { label: 'Statements', href: '/sales/statements', icon: ScrollText },
     ]
   },
   { 

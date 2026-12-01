@@ -167,6 +167,7 @@ const Leases = lazy(() => import("./pages/Leases"));
 const ProductsServices = lazy(() => import("./pages/ProductsServices"));
 const Quotes = lazy(() => import("./pages/Quotes"));
 const CreditNotes = lazy(() => import("./pages/CreditNotes"));
+const CustomerStatements = lazy(() => import("./pages/CustomerStatements"));
 const RecurringInvoices = lazy(() => import("./pages/RecurringInvoices"));
 const RecurringBills = lazy(() => import("./pages/RecurringBills"));
 const PurchaseOrders = lazy(() => import("./pages/PurchaseOrders"));
@@ -248,6 +249,7 @@ registerRoutePreloads({
   "/sales/quotes": Quotes.preload,
   "/sales/recurring": RecurringInvoices.preload,
   "/sales/credit-notes": CreditNotes.preload,
+  "/sales/statements": CustomerStatements.preload,
   "/purchases/vendors": Vendors.preload,
   "/purchases/orders": PurchaseOrders.preload,
   "/purchases/bills": Bills.preload,
@@ -541,6 +543,7 @@ const AppRoutes = () => {
     <Route path="/sales/quotes" element={<ProtectedRoute><PageWrapper><Quotes /></PageWrapper></ProtectedRoute>} />
     <Route path="/sales/recurring" element={<ProtectedRoute><PageWrapper><RecurringInvoices /></PageWrapper></ProtectedRoute>} />
     <Route path="/sales/credit-notes" element={<ProtectedRoute><PageWrapper><CreditNotes /></PageWrapper></ProtectedRoute>} />
+    <Route path="/sales/statements" element={<ProtectedRoute><PageWrapper><CustomerStatements /></PageWrapper></ProtectedRoute>} />
     <Route path="/purchases/vendors" element={<ProtectedRoute><PageWrapper><Vendors /></PageWrapper></ProtectedRoute>} />
     <Route path="/purchases/orders" element={<ProtectedRoute><PageWrapper><PurchaseOrders /></PageWrapper></ProtectedRoute>} />
     <Route path="/purchases/bills" element={<ProtectedRoute><PageWrapper><Bills /></PageWrapper></ProtectedRoute>} />
