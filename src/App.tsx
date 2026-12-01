@@ -1,4 +1,7 @@
-import { forwardRef, lazy, Suspense, useEffect, useRef } from "react";
+import { forwardRef, Suspense, useEffect, useRef } from "react";
+import { lazyWithRetry as lazy } from "@/lib/lazyWithRetry";
+import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
+import { registerRoutePreloads } from "@/lib/routePreload";
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -203,7 +206,189 @@ const SubscriptionSuccess = lazy(() => import("./pages/SubscriptionSuccess"));
 const ClearCache = lazy(() => import("./pages/ClearCache"));
 const LoanCalculatorPage = lazy(() => import("./pages/toolkit/LoanCalculatorPage"));
 
-const queryClient = new QueryClient();
+// Sidebar hover-prefetch: route path → page loader.
+registerRoutePreloads({
+  "/contact": Contact.preload,
+  "/about": About.preload,
+  "/install": Install.preload,
+  "/privacy-policy": PrivacyPolicy.preload,
+  "/terms-of-service": TermsOfService.preload,
+  "/security": Security.preload,
+  "/clear-cache": ClearCache.preload,
+  "/accept-invite": AcceptInvite.preload,
+  "/__e2e__/income-statement": E2EReportsHarness.preload,
+  "/": Index.preload,
+  "/toolkit/loan": LoanCalculatorPage.preload,
+  "/accounts": ChartOfAccounts.preload,
+  "/accounts/generator": AccountGenerator.preload,
+  "/journal-entries": JournalEntries.preload,
+  "/divisions": Divisions.preload,
+  "/divisions/allocations": AllocationRules.preload,
+  "/divisions/access": DivisionAccess.preload,
+  "/ledger": GeneralLedger.preload,
+  "/detailed-ledger": DetailedLedger.preload,
+  "/trial-balance": TrialBalance.preload,
+  "/exchange-rates": ExchangeRates.preload,
+  "/finance/revaluation": CurrencyRevaluation.preload,
+  "/reports/fx-gain-loss": FxGainLossReport.preload,
+  "/reports/multi-currency-trial-balance": MultiCurrencyTrialBalance.preload,
+  "/reports/balance-sheet": BalanceSheet.preload,
+  "/reports/income-statement": IncomeStatement.preload,
+  "/reports/cash-flow": CashFlow.preload,
+  "/reports/changes-in-equity": ChangesInEquity.preload,
+  "/reports/changes-equity": ChangesInEquity.preload,
+  "/reports": ReportsCentre.preload,
+  "/reports/accountant": AccountantDashboard.preload,
+  "/reports/practice-management": PracticeManagementDashboard.preload,
+  "/reports/management": ManagementReport.preload,
+  "/sales/products": ProductsServices.preload,
+  "/sales/customers": Customers.preload,
+  "/sales/invoices": Invoices.preload,
+  "/sales/payments": Payments.preload,
+  "/sales/quotes": Quotes.preload,
+  "/sales/recurring": RecurringInvoices.preload,
+  "/sales/credit-notes": CreditNotes.preload,
+  "/purchases/vendors": Vendors.preload,
+  "/purchases/orders": PurchaseOrders.preload,
+  "/purchases/bills": Bills.preload,
+  "/purchases/recurring": RecurringBills.preload,
+  "/purchases/credits": VendorCredits.preload,
+  "/purchases/expense-claims": ExpenseClaims.preload,
+  "/purchases/expenses": Expenses.preload,
+  "/purchases/approvals": Approvals.preload,
+  "/purchases/payments": Payments.preload,
+  "/reports/aging": AgingReports.preload,
+  "/reports/consolidated": ConsolidatedStatements.preload,
+  "/banking/accounts": BankAccounts.preload,
+  "/banking/settlements": SettlementReconciliation.preload,
+  "/treasury": TreasuryDashboard.preload,
+  "/treasury/tax-payments": TreasuryTaxPayments.preload,
+  "/treasury/ap-payments": TreasuryAPPayments.preload,
+  "/treasury/settings": TreasurySettings.preload,
+  "/treasury/approvals": TreasuryApprovals.preload,
+  "/treasury/payroll-payments": TreasuryPayrollPayments.preload,
+  "/banking-payments": BankingPaymentsDashboard.preload,
+  "/banking-payments/cra-remittance": CraRemittanceCentre.preload,
+  "/banking-payments/cra-payments": TreasuryTaxPayments.preload,
+  "/banking-payments/cra-accounts": CraAccountsSettings.preload,
+  "/banking-payments/scheduled": ScheduledPayments.preload,
+  "/banking-payments/history": PaymentHistory.preload,
+  "/banking-payments/payment-links": PaymentLinks.preload,
+  "/banking-payments/cra-audit-log": CraAuditLog.preload,
+  "/banking-payments/fintrac-reports": FintracReports.preload,
+  "/banking-payments/rpaa": RpaaCompliance.preload,
+  "/banking-payments/reconciliation-review": ReconciliationReview.preload,
+  "/banking-payments/bulk-payroll": BulkPayrollRemittance.preload,
+  "/banking-payments/multi-business": MultiBusinessRemittance.preload,
+  "/banking-payments/approval-rules": ApprovalRules.preload,
+  "/banking-payments/delegated-access": DelegatedAccess.preload,
+  "/banking-payments/provincial": ProvincialRemittanceCentre.preload,
+  "/banking-payments/cra-filings": CraFilings.preload,
+  "/banking-payments/eft-rails": EftRailSettings.preload,
+  "/banking-payments/stripe-connect": StripeConnectedAccounts.preload,
+  "/banking-payments/compliance-exports": ComplianceExports.preload,
+  "/banking-payments/stripe-connect/routing": StripeConnectRouting.preload,
+  "/banking-payments/payout-routing": PayoutRouting.preload,
+  "/banking-payments/stripe-connect/compliance": StripeConnectCompliance.preload,
+  "/banking-payments/forecast": CashFlowForecast.preload,
+  "/banking-payments/anomalies": AnomalyInbox.preload,
+  "/banking-payments/period-close": PeriodClose.preload,
+  "/banking-payments/auditor-portal": AuditorPortal.preload,
+  "/banking-payments/vendor-slips": VendorSlips.preload,
+  "/banking-payments/vendor-tax-profiles": VendorTaxProfiles.preload,
+  "/banking-payments/us-remittance": UsRemittanceCentre.preload,
+  "/banking-payments/us-rails": UsPaymentRailSettings.preload,
+  "/banking-payments/tin-match-batches": TinMatchBatchResults.preload,
+  "/banking-payments/signed-filings": SignedFilingDashboard.preload,
+  "/banking-payments/consolidation": ConsolidationDashboard.preload,
+  "/banking-payments/jobs-log": TreasuryJobsLog.preload,
+  "/banking-payments/alerts": TreasuryAlerts.preload,
+  "/firm/clients": FirmClients.preload,
+  "/firm/copilot": FirmCopilot.preload,
+  "/intl/uk-vat": UkVatFilings.preload,
+  "/intl/eu-oss": EuOssFilings.preload,
+  "/intl/sepa": SepaRailSettings.preload,
+  "/marketplace": MarketplaceCatalog.preload,
+  "/marketplace/installed": InstalledIntegrations.preload,
+  "alerts": MobileAlerts.preload,
+  "approvals": MobileApprovals.preload,
+  "copilot": MobileCopilot.preload,
+  "/banking/credit-cards": CreditCards.preload,
+  "/banking/credit-cards/reconcile": CreditCardReconciliation.preload,
+  "/banking/transactions": BankTransactions.preload,
+  "/ai/categorization-insights": AICategorizationInsights.preload,
+  "/ai/categorization-history": AICategorizationHistory.preload,
+  "/banking/rules": TransactionRules.preload,
+  "/banking/reconciliation": Reconciliation.preload,
+  "/banking/reconciliation-history": ReconciliationHistory.preload,
+  "/banking/tax-audit": SalesTaxAudit.preload,
+  "/tax-cra": CraDashboard.preload,
+  "/tax-cra/gst-hst": CraGstHst.preload,
+  "/tax-cra/payroll": CraPayrollTax.preload,
+  "/tax-cra/corporate": CraCorporateTax.preload,
+  "/tax-cra/payments": CraPayments.preload,
+  "/tax-cra/authorizations": CraAuthorizations.preload,
+  "/tax-cra/notices": CraNotices.preload,
+  "/tax-cra/activity": CraActivity.preload,
+  "/tax-cra/reconciliation": CraReconciliationReport.preload,
+  "/tax": SalesTax.preload,
+  "/tax/setup": TaxSetupWizard.preload,
+  "/tax/filing-periods": TaxFilingPeriods.preload,
+  "/tax/reconciliation": TaxReconciliation.preload,
+  "/tax/exceptions": TaxExceptions.preload,
+  "/tax/audit-trail": TaxAuditTrail.preload,
+  "/tax/reports": TaxReportsAdvanced.preload,
+  "/tax/e-file": TaxEFile.preload,
+  "/tax/address-tax": AddressTax.preload,
+  "/tax/eu-vat": EuVat.preload,
+  "/tax/provision": TaxProvision.preload,
+  "/tax/withholding": WithholdingTax.preload,
+  "/tax/nigeria": NigeriaTaxEngine.preload,
+  "/inventory": Inventory.preload,
+  "/fixed-assets": FixedAssets.preload,
+  "/leases": Leases.preload,
+  "/payroll/employees": Employees.preload,
+  "/payroll/employees/list": EmployeesList.preload,
+  "/payroll/employees/onboarding": EmployeeOnboarding.preload,
+  "/payroll/employees/bulk-upload": BulkEmployeeUpload.preload,
+  "/payroll/employees/bulk-upload/history": BulkEmployeeUploadHistory.preload,
+  "/payroll/timesheets": EmployeeTimesheets.preload,
+  "/payroll/self-service": EmployeeSelfService.preload,
+  "/payroll/runs": PayRuns.preload,
+  "/payroll/reports": PayrollReports.preload,
+  "/payroll/remittances": Remittances.preload,
+  "/payroll/tax-slips": TaxSlips.preload,
+  "/payroll/roe": RoeRecords.preload,
+  "/settings": Settings.preload,
+  "/settings/efinmoney/callback": EfinMoneyCallback.preload,
+  "/communication": CommunicationHub.preload,
+  "/budgets": Budgets.preload,
+  "/budgets/production": ProductionBudgets.preload,
+  "/budgets/variance": BudgetVariance.preload,
+  "/budgets/ai-forecast": AIForecast.preload,
+  "/donations": Donations.preload,
+  "/admin": AdminDashboard.preload,
+  "/admin/users": AdminUsers.preload,
+  "/admin/organizations": AdminOrganizations.preload,
+  "/admin/subscriptions": AdminSubscriptions.preload,
+  "/admin/communications": AdminCommunications.preload,
+  "/admin/settings": AdminSettings.preload,
+  "/admin/tax-cra": AdminTaxCra.preload,
+  "/subscription/checkout": SubscriptionCheckout.preload,
+  "/subscription/success": SubscriptionSuccess.preload,
+});
+
+// Data stays fresh for 30s, so moving between modules shows cached data at
+// once instead of refetching every query on every page change.
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      gcTime: 10 * 60_000,
+      retry: 1,
+    },
+  },
+});
 
 const PageWrapper = ({ children }: { children: React.ReactNode }) => (
   <AppLayout>{children}</AppLayout>
@@ -273,6 +458,19 @@ const AppRoutes = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const prevOrgIdRef = useRef<string | null>(null);
+  const prevPathRef = useRef(location.pathname);
+
+  // If a new deployment was detected (version.json poll in main.tsx), load the
+  // next page as a full navigation so the tab moves onto the new build before
+  // it asks for route files that no longer exist.
+  useEffect(() => {
+    if (prevPathRef.current === location.pathname) return;
+    prevPathRef.current = location.pathname;
+    const isUpdatePending = (window as Window & { __isUpdatePending?: () => boolean }).__isUpdatePending;
+    if (isUpdatePending?.()) {
+      window.location.assign(location.pathname + location.search + location.hash);
+    }
+  }, [location.pathname, location.search, location.hash]);
 
   useEffect(() => {
     const newId = currentOrganization?.id ?? null;
@@ -285,6 +483,7 @@ const AppRoutes = () => {
   }, [currentOrganization?.id, location.pathname, navigate]);
 
   return (
+  <RouteErrorBoundary resetKey={location.pathname}>
   <Suspense fallback={<RouteFallback />}>
   <Routes key={currentOrganization?.id ?? 'no-org'}>
 
@@ -506,6 +705,7 @@ const AppRoutes = () => {
     <Route path="*" element={<NotFound />} />
   </Routes>
   </Suspense>
+  </RouteErrorBoundary>
   );
 };
 
