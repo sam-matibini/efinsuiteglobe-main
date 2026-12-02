@@ -139,3 +139,22 @@ describe('ad hoc earnings (taxable) and other deductions', () => {
     expect(s.deductionShortfall).toBe(602_020);
   });
 });
+
+describe('salary basis: company default (Earthweb records annual basic pay)', () => {
+  it('Zainab: ₦480,000 annual basic → ₦40,000 basic, ₦80,000 regular pay a month', async () => {
+    const { nigeriaProfileFromStatutory } = await import('./nigeriaPayStub');
+    const policy = { ...EARTHWEB_POLICY, salary_basis: 'basic' };
+    const profile = nigeriaProfileFromStatutory({}, policy);
+    expect(profile.salaryBasis).toBe('basic');
+    const s = calculateNigeriaPayStub(info({ annualSalary: 480_000, payStructure: companyPayStructure(policy)! }), profile, '2026-11-01');
+    expect(s.earningsBreakdown!.map((l) => l.amount)).toEqual([40_000, 20_000, 12_000, 8_000]);
+    expect(s.grossPay).toBe(80_000);
+    expect(s.cppContribution).toBe(5_760); // 8% × 72,000
+  });
+
+  it("an employee's own salary_basis still wins; no policy keeps the old default", async () => {
+    const { nigeriaProfileFromStatutory } = await import('./nigeriaPayStub');
+    expect(nigeriaProfileFromStatutory({ salary_basis: 'package' }, { salary_basis: 'basic' }).salaryBasis).toBe('package');
+    expect(nigeriaProfileFromStatutory({}, null).salaryBasis).toBe('package');
+  });
+});
