@@ -17,11 +17,16 @@ const CreateSchema = z.object({
 });
 
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  console.log('[efincash-proxy] incoming request', { method: req.method });
+  if (req.method === 'OPTIONS') {
+    console.log('[efincash-proxy] preflight -> 200');
+    return new Response('ok', { headers: corsHeaders });
+  }
 
   try {
     const authHeader = req.headers.get('Authorization');
     if (!authHeader?.startsWith('Bearer ')) {
+      console.log('[efincash-proxy] missing bearer token -> 401');
       return new Response(JSON.stringify({ error: 'Unauthorized' }), {
         status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -32,6 +37,7 @@ Deno.serve(async (req) => {
     const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const apiKey = Deno.env.get('EFINCASH_API_KEY');
     if (!apiKey) {
+      console.error('[efincash-proxy] EFINCASH_API_KEY not configured -> 500');
       return new Response(JSON.stringify({ error: 'EFINCASH_API_KEY not configured' }), {
         status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -43,6 +49,7 @@ Deno.serve(async (req) => {
     const token = authHeader.replace('Bearer ', '');
     const { data: claims, error: claimsErr } = await userClient.auth.getClaims(token);
     if (claimsErr || !claims?.claims?.sub) {
+      console.log('[efincash-proxy] invalid token -> 401', claimsErr?.message ?? 'no subject claim');
       return new Response(JSON.stringify({ error: 'Unauthorized' }), {
         status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -52,6 +59,7 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const parsed = CreateSchema.safeParse(body);
     if (!parsed.success) {
+      console.log('[efincash-proxy] validation failed -> 400', parsed.error.flatten().fieldErrors);
       return new Response(
         JSON.stringify({ error: parsed.error.flatten().fieldErrors }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
@@ -66,6 +74,9 @@ Deno.serve(async (req) => {
       p_user_id: userId, p_org_id: input.organization_id,
     });
     if (roleErr || !isAdmin) {
+      console.log('[efincash-proxy] forbidden (org admin required) -> 403', {
+        user_id: userId, organization_id: input.organization_id, error: roleErr?.message,
+      });
       return new Response(JSON.stringify({ error: 'Forbidden: org admin required' }), {
         status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -79,6 +90,9 @@ Deno.serve(async (req) => {
       .eq('currency', input.currency)
       .maybeSingle();
     if (existing) {
+      console.log('[efincash-proxy] duplicate virtual account -> 409', {
+        organization_id: input.organization_id, currency: input.currency, existing_id: existing.id, existing_status: existing.status,
+      });
       return new Response(
         JSON.stringify({ error: `A ${input.currency} virtual account already exists for this organization.` }),
         { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
@@ -102,6 +116,9 @@ Deno.serve(async (req) => {
       .select()
       .single();
     if (insertErr || !row) {
+      console.error('[efincash-proxy] pending insert failed -> 500', {
+        organization_id: input.organization_id, currency: input.currency, error: insertErr?.message ?? 'no row returned',
+      });
       return new Response(JSON.stringify({ error: insertErr?.message ?? 'Insert failed' }), {
         status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -133,16 +150,21 @@ Deno.serve(async (req) => {
         const data = JSON.parse(text);
         accessToken = data?.key ?? '';
       } catch {
+        console.error('[efincash-proxy] auth response not JSON -> 502', {
+          provider_status: providerStatus, body: text.slice(0, 500),
+        });
         return new Response(JSON.stringify({ error: `[ERROR] Failed to parse access token response: ${text}` }), {
           status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
       if (!accessToken) {
+        console.error('[efincash-proxy] auth returned no access key -> 502', { provider_status: providerStatus });
         return new Response(JSON.stringify({ error: 'eFinCash auth did not return an access key' }), {
           status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
     } catch (e) {
+      console.error('[efincash-proxy] auth request failed -> 502', (e as Error).message);
       return new Response(JSON.stringify({ error: `[ERROR] ${ (e as Error).message }` }), {
         status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -186,11 +208,23 @@ Deno.serve(async (req) => {
       .select()
       .single();
 
+    console.log('[efincash-proxy] create finished', {
+      success,
+      status,
+      http_status: success ? 200 : 502,
+      provider_status: providerStatus,
+      organization_id: input.organization_id,
+      currency: fields.currency ?? input.currency,
+      account_number: fields.account_number,
+      bank_name: fields.bank_name,
+    });
+
     return new Response(
       JSON.stringify({ success, virtual_account: updated ?? row, provider_status: providerStatus, provider_response: providerJson }),
       { status: success ? 200 : 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   } catch (e) {
+    console.error('[efincash-proxy] unhandled error -> 500', (e as Error).message);
     return new Response(JSON.stringify({ error: (e as Error).message }), {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

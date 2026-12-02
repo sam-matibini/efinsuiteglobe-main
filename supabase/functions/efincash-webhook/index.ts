@@ -53,7 +53,11 @@ async function matchInvoiceFromNarration(
 
 
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  console.log('[efincash-webhook] incoming request', { method: req.method });
+  if (req.method === 'OPTIONS') {
+    console.log('[efincash-webhook] preflight -> 200');
+    return new Response('ok', { headers: corsHeaders });
+  }
 
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
@@ -75,6 +79,7 @@ Deno.serve(async (req) => {
       d.account_number ?? d.accountNumber ?? d.virtual_account_number ?? null;
 
     if (!providerAccountId && !accountNumberLookup) {
+      console.log('[efincash-webhook] no account identifier in payload -> 200');
       return new Response(JSON.stringify({ ok: true, note: 'no identifier' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -100,6 +105,9 @@ Deno.serve(async (req) => {
     }
 
     if (!row) {
+      console.log('[efincash-webhook] no matching virtual account -> 200', {
+        provider_account_id: providerAccountId, account_number: accountNumberLookup,
+      });
       return new Response(JSON.stringify({ ok: true, note: 'no matching account' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -133,6 +141,9 @@ Deno.serve(async (req) => {
         raw_response: body,
       }).eq('id', row.id);
 
+      console.log('[efincash-webhook] account update -> 200', {
+        virtual_account_id: row.id, organization_id: row.organization_id, status, account_number: fields.account_number,
+      });
       return new Response(JSON.stringify({ ok: true, kind: 'account_update' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -210,11 +221,21 @@ Deno.serve(async (req) => {
       }
     }
 
+    console.log('[efincash-webhook] transaction -> 200', {
+      virtual_account_id: row.id,
+      organization_id: row.organization_id,
+      provider_tx_id: tx.provider_tx_id,
+      type: tx.type,
+      amount,
+      currency,
+      tx_status: tx.status,
+      duplicate: alreadyRecorded,
+    });
     return new Response(JSON.stringify({ ok: true, kind: 'transaction', duplicate: alreadyRecorded }), {
       status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (e) {
-    console.error('[efincash-webhook] error', e);
+    console.error('[efincash-webhook] unhandled error -> 500', (e as Error).message, e);
     return new Response(JSON.stringify({ error: (e as Error).message }), {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
