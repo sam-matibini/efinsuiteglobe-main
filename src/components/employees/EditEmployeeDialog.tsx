@@ -1,7 +1,8 @@
 import { companyPayStructure, employeePayStructure, resolvePayStructure, splitByStructure, STANDARD_NG_STRUCTURE, structureLineLabel, structureMultiple, type EmployeePayStructure } from '@/lib/payroll/payStructure';
+import { effectivePayrollPolicy } from '@/lib/payroll/companyPayrollPolicy';
 import { NigeriaPayStructureEditor } from './NigeriaPayStructureEditor';
-import { companySalaryBasis } from '@/lib/payroll/nigeriaPayStub';
-import { useState, useEffect } from 'react';
+import { companySalaryBasis, employeeSalaryBasis } from '@/lib/payroll/nigeriaPayStub';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -110,6 +111,8 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
   // Nigeria: PAYE reliefs and pay structure, stored in employees.statutory_profile.
   const [ngTax, setNgTax] = useState({
     salary_basis: 'package' as 'package' | 'basic',
+    /** True once the basis is picked on this screen (otherwise the company default applies). */
+    salary_basis_explicit: false,
     annual_rent: '',
     nhf_opt_in: false,
     nhf_number: '',
@@ -139,7 +142,7 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
   const [compStructure, setCompStructure] = useState<CompensationStructure | null>(null);
   // Nigeria: earnings as % of basic (company default or employee override) + recurring deductions.
   const [ngStructure, setNgStructure] = useState<EmployeePayStructure>({ basis: 'pct_of_basic', deductions: [] });
-  const payrollPolicy = (organization as { payroll_policy?: unknown } | null)?.payroll_policy;
+  const payrollPolicy = useMemo(() => effectivePayrollPolicy(organization), [organization]);
 
   useEffect(() => {
     if (employee && open) {
@@ -192,7 +195,8 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
       {
         const sp = ((employee as { statutory_profile?: unknown }).statutory_profile ?? {}) as Record<string, unknown>;
         setNgTax({
-          salary_basis: sp.salary_basis === 'basic' || sp.salary_basis === 'package' ? sp.salary_basis : companySalaryBasis(payrollPolicy),
+          salary_basis: employeeSalaryBasis(sp) ?? companySalaryBasis(payrollPolicy),
+          salary_basis_explicit: employeeSalaryBasis(sp) !== undefined,
           annual_rent: sp.annual_rent != null ? String(sp.annual_rent) : '',
           nhf_opt_in: sp.nhf_opt_in === true || sp.nhf_opt_in === 'true' || sp.nhf_opt_in === 'yes',
           nhf_number: typeof sp.nhf_number === 'string' ? sp.nhf_number : '',
@@ -322,7 +326,9 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
         };
         updateData.statutory_profile = {
           ...existing,
-          salary_basis: ngTax.salary_basis,
+          // Saved only when picked here; otherwise the company default keeps applying.
+          salary_basis: ngTax.salary_basis_explicit ? ngTax.salary_basis : null,
+          salary_basis_explicit: ngTax.salary_basis_explicit,
           annual_rent: amount(ngTax.annual_rent),
           nhf_opt_in: ngTax.nhf_opt_in,
           nhf_number: ngTax.nhf_number.trim() || null,
@@ -822,7 +828,7 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
                     <h4 className="font-medium">Pay structure</h4>
                     <div className="space-y-2">
                       <Label>The annual salary on the Compensation tab is</Label>
-                      <Select value={ngTax.salary_basis} onValueChange={(v) => setNgTax({ ...ngTax, salary_basis: v as 'package' | 'basic' })}>
+                      <Select value={ngTax.salary_basis} onValueChange={(v) => setNgTax({ ...ngTax, salary_basis: v as 'package' | 'basic', salary_basis_explicit: true })}>
                         <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="package">Total regular pay (basic + all allowances in the structure)</SelectItem>

@@ -154,7 +154,30 @@ describe('salary basis: company default (Earthweb records annual basic pay)', ()
 
   it("an employee's own salary_basis still wins; no policy keeps the old default", async () => {
     const { nigeriaProfileFromStatutory } = await import('./nigeriaPayStub');
-    expect(nigeriaProfileFromStatutory({ salary_basis: 'package' }, { salary_basis: 'basic' }).salaryBasis).toBe('package');
+    // "package" saved as the screen's old default doesn't override the company…
+    expect(nigeriaProfileFromStatutory({ salary_basis: 'package' }, { salary_basis: 'basic' }).salaryBasis).toBe('basic');
+    // …but one picked on purpose does.
+    expect(nigeriaProfileFromStatutory({ salary_basis: 'package', salary_basis_explicit: true }, { salary_basis: 'basic' }).salaryBasis).toBe('package');
     expect(nigeriaProfileFromStatutory({}, null).salaryBasis).toBe('package');
+  });
+});
+
+describe('Earthweb defaults apply without the database migrations', () => {
+  it('recognises Earthweb by name and fills in salary basis, structure and OT pension', async () => {
+    const { effectivePayrollPolicy, isEarthweb } = await import('./companyPayrollPolicy');
+    const { nigeriaProfileFromStatutory } = await import('./nigeriaPayStub');
+    const org = { name: 'Earthweb', legal_name: 'Earthweb Security and Intelligence Network Ltd', payroll_policy: {} };
+    expect(isEarthweb(org)).toBe(true);
+    const policy = effectivePayrollPolicy(org);
+    // Zainab: saved with the old default, annual 480,000
+    const profile = nigeriaProfileFromStatutory({ salary_basis: 'package' }, policy);
+    const s = calculateNigeriaPayStub(info({ annualSalary: 480_000, payStructure: resolvePayStructure(null, policy).structure }), profile, '2026-11-01');
+    expect(s.earningsBreakdown![0].amount).toBe(40_000);
+    expect(s.grossPay).toBe(80_000);
+    expect(resolvePayStructure(null, policy).source).toBe('company');
+    expect(policy.overtime_advance_pensionable).toBe(true);
+    // Stored values win; other companies are untouched.
+    expect(effectivePayrollPolicy({ ...org, payroll_policy: { salary_basis: 'package' } }).salary_basis).toBe('package');
+    expect(effectivePayrollPolicy({ name: 'Acme Ltd', payroll_policy: {} })).toEqual({});
   });
 });

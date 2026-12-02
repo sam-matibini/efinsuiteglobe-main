@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { effectivePayrollPolicy } from '@/lib/payroll/companyPayrollPolicy';
 import { supabase } from '@/integrations/supabase/client';
 import { useCurrentOrganization } from './useOrganization';
 import { toast } from 'sonner';
@@ -188,7 +189,7 @@ export function usePayrollProcessing() {
         const ngProfile = isNg
           ? nigeriaProfileFromStatutory(
             (employee as { statutory_profile?: unknown }).statutory_profile,
-            (organization as { payroll_policy?: unknown } | null)?.payroll_policy,
+            effectivePayrollPolicy(organization),
           )
           : null;
         const advancePlan = planAdvancesForRun(advanceStatusList, employee.id, payRun.pay_period_end);
@@ -197,7 +198,7 @@ export function usePayrollProcessing() {
           // the employee's recurring deductions, and this run's ad hoc earnings and deductions.
           const resolved = resolvePayStructure(
             (employee as { compensation_structure?: unknown }).compensation_structure,
-            (organization as { payroll_policy?: unknown } | null)?.payroll_policy,
+            effectivePayrollPolicy(organization),
           );
           payInfo.payStructure = resolved.structure;
           payInfo.recurringDeductions = resolved.deductions;

@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { effectivePayrollPolicy } from '@/lib/payroll/companyPayrollPolicy';
 import { Clock, Save, Calculator, AlertCircle, Play, FileCheck, FileWarning, HandCoins } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -142,9 +143,10 @@ export function TimesheetEntryDialog({
       outstanding: plans.reduce((s, p) => s + p.items.reduce((x, i) => x + i.outstanding, 0), 0),
     };
   }, [advancePlans]);
-  // Company pay structure (organizations.payroll_policy.pay_structure) drives the split.
+  // Company payroll rules (stored policy + known company defaults) drive the split.
+  const ngPolicy = useMemo(() => effectivePayrollPolicy(organization), [organization]);
   const nigeriaEntryAmounts = (...args: Parameters<typeof nigeriaEntryAmountsFor>) =>
-    nigeriaEntryAmountsFor(args[0], args[1], args[2], args[3], (organization as { payroll_policy?: unknown } | null)?.payroll_policy);
+    nigeriaEntryAmountsFor(args[0], args[1], args[2], args[3], ngPolicy);
   const ngAdvances = (empId: string) => {
     const plan = advancePlans?.get(empId);
     return plan ? { plan, overtimePensionable: advancePolicy.overtimeAdvancePensionable } : undefined;
@@ -473,7 +475,7 @@ export function TimesheetEntryDialog({
               onToggleAll={selectAll}
               onAdHocChange={updateAdHoc}
               onAdjustmentsChange={updateAdjustments}
-              payrollPolicy={(organization as { payroll_policy?: unknown } | null)?.payroll_policy}
+              payrollPolicy={ngPolicy}
               advances={advancePlans}
               overtimeAdvancePensionable={advancePolicy.overtimeAdvancePensionable}
             />
