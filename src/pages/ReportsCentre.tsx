@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useCurrentOrganization } from '@/hooks/useOrganization';
+import { resolveCountryCode } from '@/lib/payroll/countryCode';
 import { useNavigate } from 'react-router-dom';
 import { 
   FileText, 
@@ -55,7 +57,7 @@ interface ReportItem {
   isPremium?: boolean;
 }
 
-const reports: ReportItem[] = [
+const ALL_REPORTS: ReportItem[] = [
   // Financial Statements
   { id: 'balance-sheet', name: 'Balance Sheet', description: 'Statement of financial position showing assets, liabilities & equity', category: 'Financial Statements', module: 'Accounting', icon: <Scale className="w-5 h-5" />, href: '/reports/balance-sheet', isFavorite: true },
   { id: 'income-statement', name: 'Income Statement', description: 'Profit & loss showing revenue, expenses & net income', category: 'Financial Statements', module: 'Accounting', icon: <TrendingUp className="w-5 h-5" />, href: '/reports/income-statement', isFavorite: true },
@@ -172,13 +174,38 @@ const categories = [
 
 const modules = ['All', 'Accounting', 'Sales', 'Purchases', 'Banking', 'Inventory', 'Assets', 'Tax', 'Payroll', 'Dashboard'];
 
+/**
+ * Nigeria: payroll reports in Nigerian terms. Canadian-only payroll reports (PD7A, T4, ROE)
+ * are replaced by their Nigerian equivalents.
+ */
+const NG_PAYROLL_OVERRIDES: Record<string, Partial<ReportItem> | null> = {
+  'payroll-register': { description: 'Basic, allowances, pension, NHF, PAYE and net pay by employee' },
+  'deduction-report': { description: 'Pension, NHF, PAYE and other deductions by type' },
+  'payroll-liability': { description: 'PAYE, pension, NHF & NSITF remittances owing' },
+  'pd7a-report': { name: 'Statutory Remittance Schedules', description: 'SIRS PAYE, PenCom pension, NHF and NSITF schedules', href: '/payroll/reports' },
+  't4-summary': { name: 'Annual PAYE Return (Form H1)', description: 'Employer annual return to the State IRS — due 31 January', href: '/payroll/reports' },
+  'roe-report': null,
+  'vacation-accrual': { name: 'Leave Pay Accrual', description: 'Leave pay owing by employee' },
+};
+
+function localizeReports(list: ReportItem[], countryCode: string): ReportItem[] {
+  if (countryCode !== 'NG') return list;
+  return list.flatMap((r) => {
+    if (!(r.id in NG_PAYROLL_OVERRIDES)) return [r];
+    const o = NG_PAYROLL_OVERRIDES[r.id];
+    return o ? [{ ...r, ...o }] : [];
+  });
+}
+
 export default function ReportsCentre() {
   const navigate = useNavigate();
+  const { organization } = useCurrentOrganization();
+  const reports = useMemo(() => localizeReports(ALL_REPORTS, resolveCountryCode(organization?.country)), [organization?.country]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedModule, setSelectedModule] = useState('All');
   const [favorites, setFavorites] = useState<string[]>(
-    reports.filter(r => r.isFavorite).map(r => r.id)
+    ALL_REPORTS.filter(r => r.isFavorite).map(r => r.id)
   );
 
   const toggleFavorite = (id: string) => {

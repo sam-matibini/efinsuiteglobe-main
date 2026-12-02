@@ -585,12 +585,24 @@ export default function Remittances() {
               <div className="flex justify-between"><span className="text-muted-foreground">Due Date</span><span className="font-medium">{formatDate(detailsRemittance.due_date)}</span></div>
               <div className="flex justify-between"><span className="text-muted-foreground">Status</span>{getStatusBadge(detailsRemittance.status, detailsRemittance.due_date)}</div>
               <div className="border-t pt-2" />
-              <div className="flex justify-between"><span>{remitConfig.columns.tax} (Federal)</span><span className="font-mono">{formatCurrency(detailsRemittance.total_federal_tax || 0)}</span></div>
-              <div className="flex justify-between"><span>{remitConfig.columns.tax} (Provincial)</span><span className="font-mono">{formatCurrency(detailsRemittance.total_provincial_tax || 0)}</span></div>
-              <div className="flex justify-between"><span>{remitConfig.columns.pension} — Employee</span><span className="font-mono">{formatCurrency(detailsRemittance.total_cpp_employee || 0)}</span></div>
-              <div className="flex justify-between"><span>{remitConfig.columns.pension} — Employer</span><span className="font-mono">{formatCurrency(detailsRemittance.total_cpp_employer || 0)}</span></div>
-              <div className="flex justify-between"><span>{remitConfig.columns.socialInsurance} — Employee</span><span className="font-mono">{formatCurrency(detailsRemittance.total_ei_employee || 0)}</span></div>
-              <div className="flex justify-between"><span>{remitConfig.columns.socialInsurance} — Employer</span><span className="font-mono">{formatCurrency(detailsRemittance.total_ei_employer || 0)}</span></div>
+              {countryCode === 'NG' ? (
+                <>
+                  <div className="flex justify-between"><span>PAYE (to State IRS)</span><span className="font-mono">{formatCurrency((detailsRemittance.total_federal_tax || 0) + (detailsRemittance.total_provincial_tax || 0))}</span></div>
+                  <div className="flex justify-between"><span>Pension — Employee (8%)</span><span className="font-mono">{formatCurrency(detailsRemittance.total_cpp_employee || 0)}</span></div>
+                  <div className="flex justify-between"><span>Pension — Employer (10%)</span><span className="font-mono">{formatCurrency(detailsRemittance.total_cpp_employer || 0)}</span></div>
+                  <div className="flex justify-between"><span>National Housing Fund (2.5%)</span><span className="font-mono">{formatCurrency(detailsRemittance.total_ei_employee || 0)}</span></div>
+                  <div className="flex justify-between"><span>NSITF (1%)</span><span className="font-mono">{formatCurrency(detailsRemittance.total_ei_employer || 0)}</span></div>
+                </>
+              ) : (
+                <>
+                <div className="flex justify-between"><span>{remitConfig.columns.tax} (Federal)</span><span className="font-mono">{formatCurrency(detailsRemittance.total_federal_tax || 0)}</span></div>
+                <div className="flex justify-between"><span>{remitConfig.columns.tax} (Provincial)</span><span className="font-mono">{formatCurrency(detailsRemittance.total_provincial_tax || 0)}</span></div>
+                <div className="flex justify-between"><span>{remitConfig.columns.pension} — Employee</span><span className="font-mono">{formatCurrency(detailsRemittance.total_cpp_employee || 0)}</span></div>
+                <div className="flex justify-between"><span>{remitConfig.columns.pension} — Employer</span><span className="font-mono">{formatCurrency(detailsRemittance.total_cpp_employer || 0)}</span></div>
+                <div className="flex justify-between"><span>{remitConfig.columns.socialInsurance} — Employee</span><span className="font-mono">{formatCurrency(detailsRemittance.total_ei_employee || 0)}</span></div>
+                <div className="flex justify-between"><span>{remitConfig.columns.socialInsurance} — Employer</span><span className="font-mono">{formatCurrency(detailsRemittance.total_ei_employer || 0)}</span></div>
+                </>
+              )}
               <div className="border-t pt-2 flex justify-between font-semibold">
                 <span>Total Remittance Due</span>
                 <span className="font-mono">{formatCurrency(detailsRemittance.total_amount)}</span>
