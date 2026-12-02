@@ -28,6 +28,7 @@ import jsPDF from 'jspdf';
 import * as XLSX from 'xlsx';
 import { format } from 'date-fns';
 import { parseLocalDate } from '@/lib/utils';
+import { NigeriaPayrollReports } from '@/components/payroll/NigeriaPayrollReports';
 
 interface Report {
   id: string;
@@ -700,6 +701,8 @@ export default function PayrollReports() {
         return { pension: 'Total NSSF', socialInsurance: 'Total SHIF', tax: 'PAYE Withheld' };
       case 'BI':
         return { pension: 'Cotisations INSS', socialInsurance: 'Cotisations MFP', tax: 'IPR Retenu' };
+      case 'NG':
+        return { pension: 'Pension (employee 8%)', socialInsurance: 'NHF', tax: 'PAYE Withheld' };
       default:
         return { pension: 'Pension Contributions', socialInsurance: 'Social Insurance', tax: 'Tax Withheld' };
     }
@@ -773,6 +776,8 @@ export default function PayrollReports() {
           )}
         </Card>
       </div>
+
+      {countryCode === 'NG' && <NigeriaPayrollReports />}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Available Reports */}
