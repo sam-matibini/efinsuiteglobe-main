@@ -6,7 +6,7 @@
 
 import { COUNTRY_LOCALIZATIONS, CountryLocalization, getCountryLocalization } from '@/data/countryLocalizations';
 
-export const TEMPLATE_VERSION = 'v2';
+export const TEMPLATE_VERSION = 'v3';
 export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 export const MAX_ROWS = 5000;
 
@@ -55,6 +55,7 @@ export const COLUMNS: ColumnDef[] = [
   { key: 'work_schedule', header: 'Work Schedule', kind: 'text', help: 'Optional.' },
   { key: 'pay_frequency', header: 'Pay Frequency', kind: 'enum', aliases: ['payroll frequency'], options: PAY_FREQUENCIES, help: `One of: ${PAY_FREQUENCIES.join(', ')}. Default monthly.` },
   { key: 'annual_salary', header: 'Annual Salary', kind: 'money', aliases: ['gross annual salary', 'salary'], help: 'Gross annual salary. Fill this OR Hourly Rate.' },
+  { key: 'annual_rent', header: 'Annual Rent Paid', kind: 'money', aliases: ['annual rent', 'rent paid', 'annual rent paid (₦)', 'rent', 'house rent', 'yearly rent'], help: "Nigeria: rent the employee pays on their home for the year. Rent Relief Allowance (RRA) = 20% of it, capped at ₦500,000 a year, deducted before PAYE (Nigeria Tax Act 2025). Leave blank if the employee pays no rent." },
   { key: 'hourly_rate', header: 'Hourly Rate', kind: 'money', help: 'For hourly staff. Fill this OR Annual Salary.' },
   { key: 'payroll_start_date', header: 'Payroll Start Date', kind: 'date', help: 'Optional.' },
   { key: 'status', header: 'Status', kind: 'enum', options: EMPLOYEE_STATUSES, help: `One of: ${EMPLOYEE_STATUSES.join(', ')}. Default active.` },

@@ -196,3 +196,51 @@ describe('commit', () => {
     expect(rows.map((r) => [r.match_type, r.posted_entity_id])).toEqual([['new', 'emp-1'], ['new', null]]);
   });
 });
+
+describe('annual rent paid → Rent Relief Allowance', () => {
+  const parsedOf = (rows: Record<string, string>[]) => ({
+    fileName: 'x.xlsx', fileSize: 1, sheetName: 'Employees',
+    headers: Object.keys(rows[0]).map((k) => ({ header: k, key: k })),
+    rows: rows.map((values, i) => ({ rowNumber: i + 2, values })),
+    fileErrors: [], fileWarnings: [],
+  });
+  it('the template always has the Annual Rent Paid column', () => {
+    const wb = buildTemplateWorkbook({ countryCode: 'NG' });
+    const header = XLSX.utils.sheet_to_json<string[]>(wb.Sheets.Employees, { header: 1 })[0];
+    expect(header).toContain('Annual Rent Paid');
+    expect(buildTemplateWorkbook({ countryCode: 'CA' }).Sheets.Employees).toBeTruthy();
+    const caHeader = XLSX.utils.sheet_to_json<string[]>(buildTemplateWorkbook({ countryCode: 'CA' }).Sheets.Employees, { header: 1 })[0];
+    expect(caHeader).toContain('Annual Rent Paid');
+  });
+
+  it('stores annual rent on the statutory profile and works out RRA (20%, max ₦500,000)', async () => {
+    const { calculateNigeriaPayStub, nigeriaProfileFromStatutory } = await import('@/lib/payroll/nigeriaPayStub');
+    const base = { first_name: 'Amina', last_name: 'Okafor', email: 'amina@example.com', hire_date: '2026-01-01', national_id: '12345678901', annual_salary: '6000000' };
+    const plan = buildPlan(parsedOf([
+      { ...base, annual_rent: '1,200,000' },
+      { ...base, first_name: 'Bola', email: 'bola@example.com', national_id: '22222222222', annual_rent: '₦3,000,000' },
+    ]), ctx());
+    const [a, b] = plan.rows;
+    expect(a.rentRelief).toEqual({ annualRent: 1_200_000, relief: 240_000 });
+    expect((a.payload.statutory_profile as Record<string, unknown>).annual_rent).toBe(1_200_000);
+    expect(b.rentRelief).toEqual({ annualRent: 3_000_000, relief: 500_000 });
+
+    // The pay run takes the relief off taxable income: ₦6,000,000 a year, rent ₦1,200,000.
+    const info = {
+      employeeId: 'e', province: 'LA', payFrequency: 'monthly' as const, annualSalary: 6_000_000,
+      regularHours: 0, overtimeHours: 0, vacationHours: 0, sickHours: 0, bonus: 0, commission: 0, otherEarnings: 0,
+      td1FederalClaim: 0, td1ProvincialClaim: 0, additionalTaxDeduction: 0, ytdGross: 0, ytdCpp: 0, ytdEi: 0, ytdFederalTax: 0, ytdProvincialTax: 0,
+    };
+    const without = calculateNigeriaPayStub(info, nigeriaProfileFromStatutory({}), '2026-03-01');
+    const withRent = calculateNigeriaPayStub(info, nigeriaProfileFromStatutory(a.payload.statutory_profile), '2026-03-01');
+    expect(without.federalTax).toBe(66_020);
+    expect(withRent.federalTax).toBe(62_420); // 240,000 × 18% / 12 = 3,600 less a month
+  });
+
+  it('flags rent that is not a number, and keeps the employee', () => {
+    const plan = buildPlan(parsedOf([{ first_name: 'A', last_name: 'B', email: 'a@b.co', hire_date: '2026-01-01', national_id: '12345678901', annual_rent: 'about 1m' }]), ctx());
+    const r = plan.rows[0];
+    expect(r.errors.some((e) => e.field === 'annual_rent' && e.ignorable)).toBe(true);
+    expect(r.rentRelief).toBeUndefined();
+  });
+});
