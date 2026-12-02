@@ -41,7 +41,15 @@ export interface PayslipAmounts {
     bonus: number;
     commission: number;
     otherEarnings: number;
+    advanceOvertime?: number;
+    advanceOtherEarnings?: number;
   };
+  /** Advances paid during the period: overtime advance (inside overtimeEarnings), other earnings advance (inside otherEarnings). */
+  advanceOvertime?: number;
+  advanceOtherEarnings?: number;
+  /** Advances already paid, deducted from net pay (inside totalDeductions). */
+  advanceRecovery?: number;
+  ytdAdvanceRecovery?: number;
   ytdOtherDeductions?: number;
   ytdTotalDeductions?: number;
   ytdNetPay?: number;
@@ -57,6 +65,15 @@ const has = (n: number | undefined) => (n ?? 0) > 0.004;
 export function payslipEarningLines(countryCode: string, a: PayslipAmounts): EarningLine[] {
   const y = a.ytdEarnings;
   const keep = (l: EarningLine, i: number) => i === 0 || has(l.amount) || has(l.ytd);
+  const advOt = a.advanceOvertime ?? 0;
+  const advOther = a.advanceOtherEarnings ?? 0;
+  const yAdvOt = y?.advanceOvertime ?? 0;
+  const yAdvOther = y?.advanceOtherEarnings ?? 0;
+  const minus = (v: number | undefined, d: number) => (v === undefined ? undefined : Math.round((v - d) * 100) / 100);
+  const advanceLines: EarningLine[] = [
+    { label: 'Overtime advance (paid during the period)', amount: advOt, ytd: y ? yAdvOt : undefined },
+    { label: 'Earnings advance (paid during the period)', amount: advOther, ytd: y ? yAdvOther : undefined },
+  ];
   if (countryCode === 'NG') {
     const p = splitNigeriaRegular(a.regularEarnings || 0);
     const py = y ? splitNigeriaRegular(y.regularEarnings) : undefined;
@@ -67,18 +84,20 @@ export function payslipEarningLines(countryCode: string, a: PayslipAmounts): Ear
       { label: 'Utility/Other Allowance (20% of basic)', amount: p.utility, ytd: py?.utility },
       { label: 'Leave Pay', amount: a.vacationPay ?? 0, ytd: y?.vacationPay },
       { label: 'Incentive', amount: a.commission ?? 0, ytd: y?.commission },
-      { label: 'Overtime', amount: a.overtimeEarnings || 0, ytd: y?.overtimeEarnings },
+      { label: 'Overtime', amount: (a.overtimeEarnings || 0) - advOt, ytd: minus(y?.overtimeEarnings, yAdvOt) },
       { label: 'Bonus', amount: a.bonus ?? 0, ytd: y?.bonus },
-      { label: 'Other Earnings', amount: a.otherEarnings ?? 0, ytd: y?.otherEarnings },
+      { label: 'Other Earnings', amount: (a.otherEarnings ?? 0) - advOther, ytd: minus(y?.otherEarnings, yAdvOther) },
+      ...advanceLines,
     ] as EarningLine[]).filter(keep);
   }
   return ([
     { label: 'Regular Earnings', amount: a.regularEarnings || 0, hours: a.regularHours, ytd: y?.regularEarnings },
-    { label: 'Overtime Earnings', amount: a.overtimeEarnings || 0, hours: a.overtimeHours, ytd: y?.overtimeEarnings },
+    { label: 'Overtime Earnings', amount: (a.overtimeEarnings || 0) - advOt, hours: a.overtimeHours, ytd: minus(y?.overtimeEarnings, yAdvOt) },
     { label: 'Vacation Pay', amount: a.vacationPay ?? 0, ytd: y?.vacationPay },
     { label: 'Bonus', amount: a.bonus ?? 0, ytd: y?.bonus },
     { label: 'Commission', amount: a.commission ?? 0, ytd: y?.commission },
-    { label: 'Other Earnings', amount: a.otherEarnings ?? 0, ytd: y?.otherEarnings },
+    { label: 'Other Earnings', amount: (a.otherEarnings ?? 0) - advOther, ytd: minus(y?.otherEarnings, yAdvOther) },
+    ...advanceLines,
   ] as EarningLine[]).filter(keep);
 }
 
@@ -89,6 +108,7 @@ export function payslipDeductionLines(countryCode: string, a: PayslipAmounts): D
       { label: 'National Housing Fund (2.5% of basic)', current: a.eiPremium, ytd: a.ytdEi },
       { label: 'PAYE Income Tax', current: a.federalTax, ytd: a.ytdFederalTax },
       { label: 'Other Deductions', current: a.otherDeductions ?? 0, ytd: a.ytdOtherDeductions },
+      { label: 'Less: Advances Already Paid', current: a.advanceRecovery ?? 0, ytd: a.ytdAdvanceRecovery },
     ].filter((l) => l.label.startsWith('Pension') || l.label.startsWith('PAYE') || has(l.current) || has(l.ytd));
   }
   const labels = getPayrollPdfConfig(countryCode).payStub;
@@ -98,6 +118,7 @@ export function payslipDeductionLines(countryCode: string, a: PayslipAmounts): D
     { label: labels.federalTaxLabel, current: a.federalTax, ytd: a.ytdFederalTax },
     ...(labels.provincialTaxLabel ? [{ label: labels.provincialTaxLabel, current: a.provincialTax, ytd: a.ytdProvincialTax }] : []),
     { label: 'Other Deductions', current: a.otherDeductions ?? 0, ytd: a.ytdOtherDeductions },
+    { label: 'Less: Advances Already Paid', current: a.advanceRecovery ?? 0, ytd: a.ytdAdvanceRecovery },
   ].filter((l) => has(l.current) || has(l.ytd));
 }
 

@@ -42,6 +42,9 @@ interface PayStub {
   other_earnings?: number | null;
   cpp_employer?: number | null;
   ei_employer?: number | null;
+  advance_overtime?: number | null;
+  advance_other_earnings?: number | null;
+  advance_recovery?: number | null;
   gross_pay: number;
   total_deductions: number;
   net_pay: number;
@@ -368,6 +371,9 @@ export function ViewPayRunDialog({ open, onOpenChange, payRun }: ViewPayRunDialo
     otherEarnings: stub.other_earnings || 0,
     employerPension: stub.cpp_employer || 0,
     employerSocial: stub.ei_employer || 0,
+    advanceOvertime: Number(stub.advance_overtime) || 0,
+    advanceOtherEarnings: Number(stub.advance_other_earnings) || 0,
+    advanceRecovery: Number(stub.advance_recovery) || 0,
   });
 
   if (!payRun) return null;

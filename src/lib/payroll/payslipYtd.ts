@@ -26,6 +26,9 @@ export interface PayslipYtd {
   netPay: number;
   employerPension: number;
   employerSocial: number;
+  advanceOvertime: number;
+  advanceOtherEarnings: number;
+  advanceRecovery: number;
 }
 
 /** The pay_stubs columns needed (snake_case, as stored). */
@@ -46,6 +49,9 @@ export interface YtdStubRow {
   net_pay?: number | null;
   cpp_employer?: number | null;
   ei_employer?: number | null;
+  advance_overtime?: number | null;
+  advance_other_earnings?: number | null;
+  advance_recovery?: number | null;
 }
 
 export const YTD_STUB_COLUMNS =
@@ -58,7 +64,7 @@ export function sumPayslipYtd(rows: YtdStubRow[]): PayslipYtd {
   const t: PayslipYtd = {
     regularEarnings: 0, overtimeEarnings: 0, vacationPay: 0, bonus: 0, commission: 0, otherEarnings: 0, grossPay: 0,
     cppContribution: 0, eiPremium: 0, federalTax: 0, provincialTax: 0, otherDeductions: 0, totalDeductions: 0, netPay: 0,
-    employerPension: 0, employerSocial: 0,
+    employerPension: 0, employerSocial: 0, advanceOvertime: 0, advanceOtherEarnings: 0, advanceRecovery: 0,
   };
   for (const s of rows) {
     t.regularEarnings += n(s.regular_earnings);
@@ -77,6 +83,9 @@ export function sumPayslipYtd(rows: YtdStubRow[]): PayslipYtd {
     t.netPay += n(s.net_pay);
     t.employerPension += n(s.cpp_employer);
     t.employerSocial += n(s.ei_employer);
+    t.advanceOvertime += n(s.advance_overtime);
+    t.advanceOtherEarnings += n(s.advance_other_earnings);
+    t.advanceRecovery += n(s.advance_recovery);
   }
   (Object.keys(t) as (keyof PayslipYtd)[]).forEach((k) => (t[k] = r2(t[k])));
   return t;
@@ -109,6 +118,8 @@ export function applyPayslipYtd<T extends object>(data: T, ytd: PayslipYtd | und
       bonus: ytd.bonus,
       commission: ytd.commission,
       otherEarnings: ytd.otherEarnings,
+      advanceOvertime: ytd.advanceOvertime,
+      advanceOtherEarnings: ytd.advanceOtherEarnings,
     },
     ytdGross: ytd.grossPay,
     ytdCpp: ytd.cppContribution,
@@ -120,6 +131,7 @@ export function applyPayslipYtd<T extends object>(data: T, ytd: PayslipYtd | und
     ytdNetPay: ytd.netPay,
     ytdEmployerPension: ytd.employerPension,
     ytdEmployerSocial: ytd.employerSocial,
+    ytdAdvanceRecovery: ytd.advanceRecovery,
   };
 }
 
@@ -137,7 +149,7 @@ export async function fetchPayslipYtd(
   const year = payPeriodEnd.slice(0, 4);
   const { data, error } = await supabase
     .from('pay_stubs')
-    .select(`employee_id, ${YTD_STUB_COLUMNS}, pay_runs!inner(pay_period_end, organization_id, status)`)
+    .select(`*, pay_runs!inner(pay_period_end, organization_id, status)`)
     .in('employee_id', employeeIds)
     .eq('pay_runs.organization_id', organizationId)
     .gte('pay_runs.pay_period_end', `${year}-01-01`)

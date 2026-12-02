@@ -142,6 +142,7 @@ const WithholdingTax = lazy(() => import("./pages/WithholdingTax"));
 const NigeriaTaxEngine = lazy(() => import("./pages/tax/NigeriaTaxEngine"));
 const Employees = lazy(() => import("./pages/Employees"));
 const PayRuns = lazy(() => import("./pages/PayRuns"));
+const PayrollAdvances = lazy(() => import("./pages/payroll/PayrollAdvances"));
 const PayrollReports = lazy(() => import("./pages/PayrollReports"));
 const Remittances = lazy(() => import("./pages/Remittances"));
 const TaxSlips = lazy(() => import("./pages/TaxSlips"));
@@ -357,6 +358,7 @@ registerRoutePreloads({
   "/payroll/timesheets": EmployeeTimesheets.preload,
   "/payroll/self-service": EmployeeSelfService.preload,
   "/payroll/runs": PayRuns.preload,
+  "/payroll/advances": PayrollAdvances.preload,
   "/payroll/reports": PayrollReports.preload,
   "/payroll/remittances": Remittances.preload,
   "/payroll/tax-slips": TaxSlips.preload,
@@ -672,6 +674,7 @@ const AppRoutes = () => {
     <Route path="/payroll/timesheets/:id" element={<ProtectedRoute><PageWrapper><TimesheetDetail /></PageWrapper></ProtectedRoute>} />
     <Route path="/payroll/self-service" element={<ProtectedRoute><PageWrapper><EmployeeSelfService /></PageWrapper></ProtectedRoute>} />
     <Route path="/payroll/runs" element={<ProtectedRoute><PageWrapper><PayRuns /></PageWrapper></ProtectedRoute>} />
+    <Route path="/payroll/advances" element={<ProtectedRoute><PageWrapper><PayrollAdvances /></PageWrapper></ProtectedRoute>} />
     <Route path="/payroll/reports" element={<ProtectedRoute><PageWrapper><PayrollReports /></PageWrapper></ProtectedRoute>} />
     <Route path="/payroll/remittances" element={<ProtectedRoute><PageWrapper><Remittances /></PageWrapper></ProtectedRoute>} />
     <Route path="/payroll/tax-slips" element={<ProtectedRoute><PageWrapper><TaxSlips /></PageWrapper></ProtectedRoute>} />

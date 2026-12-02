@@ -154,6 +154,9 @@ export default function EmployeeSelfService() {
       ytdProvincialTax: stub.ytd_provincial_tax || 0,
       employerPension: stub.cpp_employer || 0,
       employerSocial: stub.ei_employer || 0,
+      advanceOvertime: Number(stub.advance_overtime) || 0,
+      advanceOtherEarnings: Number(stub.advance_other_earnings) || 0,
+      advanceRecovery: Number(stub.advance_recovery) || 0,
 
       companyName: org?.legal_name || org?.name || undefined,
       companyAddressLine1: stub.employer_mailing_address_line1 || org?.address_line1 || undefined,

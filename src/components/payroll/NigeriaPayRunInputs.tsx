@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/u
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { NO_AD_HOC, type AdHocInput, type AdHocMode } from '@/lib/payroll/nigeriaEarnings';
+import type { AdvancePlan } from '@/lib/payroll/payrollAdvances';
 import {
   nigeriaEntryAmounts,
   type AdHocField,
@@ -18,6 +19,9 @@ import {
 } from '@/lib/payroll/nigeriaPayRunAmounts';
 
 interface Props {
+  /** Advances each employee's run will include (from planAdvancesForRun). */
+  advances?: Map<string, AdvancePlan>;
+  overtimeAdvancePensionable?: boolean;
   employees: NigeriaPayRunEmployee[];
   entries: Record<string, NigeriaAdHocEntry>;
   payPeriodEnd: string;
@@ -74,7 +78,7 @@ function AdHocCell({
 const naira = new Intl.NumberFormat('en-NG', { maximumFractionDigits: 0 });
 const compact = (n: number) => naira.format(Math.round(n));
 
-export function NigeriaPayRunInputs({ employees, entries, payPeriodEnd, onToggle, onToggleAll, onAdHocChange }: Props) {
+export function NigeriaPayRunInputs({ employees, entries, payPeriodEnd, onToggle, onToggleAll, onAdHocChange, advances, overtimeAdvancePensionable = false }: Props) {
   const formatCurrency = compact;
   const allSelected = employees.length > 0 && employees.every((e) => entries[e.id]?.selected);
   return (
@@ -91,6 +95,7 @@ export function NigeriaPayRunInputs({ employees, entries, payPeriodEnd, onToggle
             <TableHead>Incentive</TableHead>
             <TableHead>Overtime</TableHead>
             <TableHead>Bonus</TableHead>
+            <TableHead className="text-right">Advances (₦)</TableHead>
             <TableHead className="text-right">Gross (₦)</TableHead>
             <TableHead className="text-right">Pension (₦)</TableHead>
             <TableHead className="text-right">PAYE (₦)</TableHead>
@@ -101,7 +106,10 @@ export function NigeriaPayRunInputs({ employees, entries, payPeriodEnd, onToggle
           {employees.map((employee) => {
             const entry = entries[employee.id];
             if (!entry) return null;
-            const { parts, incentive, overtime, bonus, estimate } = nigeriaEntryAmounts(employee, entry, payPeriodEnd);
+            const plan = advances?.get(employee.id);
+            const { parts, incentive, overtime, bonus, estimate, advanceEarnings, recovery, netAfterAdvances } = nigeriaEntryAmounts(
+              employee, entry, payPeriodEnd, plan ? { plan, overtimePensionable: overtimeAdvancePensionable } : undefined,
+            );
             const disabled = !entry.selected;
             return (
               <TableRow key={employee.id} className={disabled ? 'opacity-50' : ''}>
@@ -137,12 +145,26 @@ export function NigeriaPayRunInputs({ employees, entries, payPeriodEnd, onToggle
                     />
                   </TableCell>
                 ))}
+                <TableCell className="text-right tabular-nums text-sm">
+                  {plan && plan.items.length ? (
+                    <Tooltip>
+                      <TooltipTrigger className="underline decoration-dotted underline-offset-2">
+                        {formatCurrency(advanceEarnings || recovery)}
+                      </TooltipTrigger>
+                      <TooltipContent className="text-xs space-y-0.5">
+                        {advanceEarnings > 0 && <div>Added to gross (taxed{overtimeAdvancePensionable && plan.overtime > 0 ? ', pension on overtime' : ''}): ₦{formatCurrency(advanceEarnings)}</div>}
+                        <div>Deducted from net (already paid): ₦{formatCurrency(recovery)}</div>
+                        <div className="text-muted-foreground">{plan.items.length} advance{plan.items.length === 1 ? '' : 's'}</div>
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : '-'}
+                </TableCell>
                 <TableCell className="text-right tabular-nums text-sm font-medium">
                   {entry.selected ? formatCurrency(estimate.grossPay) : '-'}
                 </TableCell>
                 <TableCell className="text-right tabular-nums text-sm">{entry.selected ? formatCurrency(estimate.cppContribution) : '-'}</TableCell>
                 <TableCell className="text-right tabular-nums text-sm">{entry.selected ? formatCurrency(estimate.federalTax) : '-'}</TableCell>
-                <TableCell className="text-right tabular-nums text-sm font-medium">{entry.selected ? formatCurrency(estimate.netPay) : '-'}</TableCell>
+                <TableCell className="text-right tabular-nums text-sm font-medium">{entry.selected ? formatCurrency(netAfterAdvances) : '-'}</TableCell>
               </TableRow>
             );
           })}

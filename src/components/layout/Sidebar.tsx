@@ -46,6 +46,7 @@ import {
   Link2,
   Lock,
   ScrollText,
+  HandCoins,
 } from 'lucide-react';
 import { SubscriptionUpgradeModal } from '@/components/SubscriptionUpgradeModal';
 import type { PlanTier } from '@/config/planModuleAccess';
@@ -239,6 +240,7 @@ const getNavigation = (payrollLabels: { taxSlips: string; separationDoc: string;
       { label: 'Timesheets', href: '/payroll/timesheets', icon: Clock },
       { label: 'Self-Service', href: '/payroll/self-service', icon: Users, hideForReadOnly: true },
       { label: 'Pay Runs', href: '/payroll/runs', icon: DollarSign },
+      { label: 'Advances', href: '/payroll/advances', icon: HandCoins },
       { label: payrollLabels.remittances, href: '/payroll/remittances', icon: Receipt },
       { label: payrollLabels.taxSlips, href: '/payroll/tax-slips', icon: FileText },
       { label: payrollLabels.separationDoc, href: '/payroll/roe', icon: ClipboardList },

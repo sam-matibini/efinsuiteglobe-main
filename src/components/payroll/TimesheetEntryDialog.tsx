@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Clock, Save, Calculator, AlertCircle, Play, FileCheck, FileWarning } from 'lucide-react';
+import { Clock, Save, Calculator, AlertCircle, Play, FileCheck, FileWarning, HandCoins } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card } from '@/components/ui/card';
@@ -30,6 +30,8 @@ import { usePayrollLocalization } from '@/hooks/usePayrollLocalization';
 import { NigeriaPayRunInputs } from '@/components/payroll/NigeriaPayRunInputs';
 import { nigeriaEntryAmounts, type AdHocField } from '@/lib/payroll/nigeriaPayRunAmounts';
 import type { AdHocInput } from '@/lib/payroll/nigeriaEarnings';
+import { useQuery } from '@tanstack/react-query';
+import { advanceStatuses, payrollPolicyFrom, planAdvancesForRun, type AdvancePlan, type AdvanceRecovery, type PayrollAdvance } from '@/lib/payroll/payrollAdvances';
 
 interface Employee {
   id: string;
@@ -99,6 +101,46 @@ export function TimesheetEntryDialog({
 
   const isNg = countryCode === 'NG';
   const payPeriodEndStr = format(periodEnd, 'yyyy-MM-dd');
+  const advancePolicy = payrollPolicyFrom(organization);
+
+  // Advances paid before the period end that this run will bring in.
+  const { data: advancePlans } = useQuery({
+    queryKey: ['pay-run-advances', organization?.id, payRunId, payPeriodEndStr],
+    enabled: open && !!organization?.id,
+    queryFn: async (): Promise<Map<string, AdvancePlan>> => {
+      const { data: adv, error } = await supabase
+        .from('payroll_advances')
+        .select('id, employee_id, advance_type, amount, paid_date, reference, cancelled_at')
+        .eq('organization_id', organization!.id)
+        .is('cancelled_at', null)
+        .lte('paid_date', payPeriodEndStr);
+      if (error || !adv?.length) return new Map();
+      const { data: recs } = await supabase
+        .from('payroll_advance_recoveries')
+        .select('advance_id, pay_run_id, amount_recovered, earnings_included')
+        .in('advance_id', adv.map((a) => a.id));
+      const statuses = advanceStatuses(adv as PayrollAdvance[], (recs ?? []) as AdvanceRecovery[], payRunId);
+      const plans = new Map<string, AdvancePlan>();
+      for (const id of new Set(adv.map((a) => a.employee_id))) {
+        const plan = planAdvancesForRun(statuses, id, payPeriodEndStr);
+        if (plan.items.length) plans.set(id, plan);
+      }
+      return plans;
+    },
+  });
+  const advanceSummary = useMemo(() => {
+    const plans = [...(advancePlans?.values() ?? [])];
+    return {
+      employees: plans.length,
+      count: plans.reduce((s, p) => s + p.items.length, 0),
+      earnings: plans.reduce((s, p) => s + p.overtime + p.otherEarnings, 0),
+      outstanding: plans.reduce((s, p) => s + p.items.reduce((x, i) => x + i.outstanding, 0), 0),
+    };
+  }, [advancePlans]);
+  const ngAdvances = (empId: string) => {
+    const plan = advancePlans?.get(empId);
+    return plan ? { plan, overtimePensionable: advancePolicy.overtimeAdvancePensionable } : undefined;
+  };
   const localization = getCountryLocalization(countryCode);
   const locale = getLocaleForCountry(countryCode);
 
@@ -201,7 +243,7 @@ export function TimesheetEntryDialog({
   };
 
   const calculateGrossPay = (employee: Employee, entry: TimesheetEntry): number => {
-    if (isNg) return nigeriaEntryAmounts(employee, entry, payPeriodEndStr).estimate.grossPay;
+    if (isNg) return nigeriaEntryAmounts(employee, entry, payPeriodEndStr, ngAdvances(employee.id)).estimate.grossPay;
     if (employee.annual_salary) {
       // Salaried employee - calculate per-period amount
       const periodsPerYear = employee.pay_frequency === 'weekly' ? 52 
@@ -336,7 +378,7 @@ export function TimesheetEntryDialog({
               <p className="text-xl font-bold">
                 {formatCurrency(employees.reduce((sum, emp) => {
                   const entry = timesheets[emp.id];
-                  return entry?.selected ? sum + nigeriaEntryAmounts(emp, entry, payPeriodEndStr).estimate.netPay : sum;
+                  return entry?.selected ? sum + nigeriaEntryAmounts(emp, entry, payPeriodEndStr, ngAdvances(emp.id)).netAfterAdvances : sum;
                 }, 0))}
               </p>
             </Card>
@@ -356,6 +398,17 @@ export function TimesheetEntryDialog({
             <p className="text-xl font-bold text-success">{formatCurrency(totalGrossPay)}</p>
           </Card>
         </div>
+
+        {advanceSummary.count > 0 && (
+          <div className="mb-3 flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+            <HandCoins className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              {advanceSummary.count} advance{advanceSummary.count === 1 ? '' : 's'} for {advanceSummary.employees} employee{advanceSummary.employees === 1 ? '' : 's'} will be included:
+              {advanceSummary.earnings > 0 && <> {formatCurrency(advanceSummary.earnings)} added to gross pay and taxed{isNg && advancePolicy.overtimeAdvancePensionable ? ' (pension on overtime advances)' : ''};</>}
+              {' '}up to {formatCurrency(advanceSummary.outstanding)} deducted from net pay as already paid.
+            </span>
+          </div>
+        )}
 
         {/* Employee Timesheets Table */}
         <div className="flex-1 overflow-auto border rounded-lg">
@@ -378,6 +431,8 @@ export function TimesheetEntryDialog({
               onToggle={(id, sel) => updateTimesheet(id, 'selected', sel)}
               onToggleAll={selectAll}
               onAdHocChange={updateAdHoc}
+              advances={advancePlans}
+              overtimeAdvancePensionable={advancePolicy.overtimeAdvancePensionable}
             />
           ) : (
             <Table>

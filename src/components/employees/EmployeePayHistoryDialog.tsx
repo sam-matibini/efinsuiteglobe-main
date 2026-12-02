@@ -71,6 +71,9 @@ interface PayStubWithPayRun {
   other_deductions?: number | null;
   cpp_employer?: number | null;
   ei_employer?: number | null;
+  advance_overtime?: number | null;
+  advance_other_earnings?: number | null;
+  advance_recovery?: number | null;
   ytd_gross: number | null;
   ytd_cpp: number | null;
   ytd_ei: number | null;
@@ -109,7 +112,7 @@ export default function EmployeePayHistoryDialog({ open, onOpenChange, employee 
       
       const { data: stubsData, error: stubsError } = await supabase
         .from('pay_stubs')
-        .select('id, pay_run_id, gross_pay, total_deductions, net_pay, regular_hours, overtime_hours, federal_tax, provincial_tax, cpp_contribution, ei_premium, regular_earnings, overtime_earnings, vacation_pay, vacation_hours, sick_hours, bonus, commission, other_earnings, other_deductions, cpp_employer, ei_employer, ytd_gross, ytd_cpp, ytd_ei, ytd_federal_tax, ytd_provincial_tax, employee_mailing_address_line1, employee_mailing_address_line2, employee_mailing_city, employee_mailing_region, employee_mailing_postal_code, employee_mailing_country, employer_mailing_address_line1, employer_mailing_address_line2, employer_mailing_city, employer_mailing_region, employer_mailing_postal_code, employer_mailing_country, created_at')
+        .select('*')
         .eq('employee_id', employee.id)
         .order('created_at', { ascending: false });
       
@@ -199,6 +202,9 @@ export default function EmployeePayHistoryDialog({ open, onOpenChange, employee 
       ytdProvincialTax: payStub.ytd_provincial_tax ?? 0,
       employerPension: payStub.cpp_employer ?? 0,
       employerSocial: payStub.ei_employer ?? 0,
+      advanceOvertime: payStub.advance_overtime ?? 0,
+      advanceOtherEarnings: payStub.advance_other_earnings ?? 0,
+      advanceRecovery: payStub.advance_recovery ?? 0,
       companyName,
       companyAddressLine1: payStub.employer_mailing_address_line1 || org?.address_line1 || undefined,
       companyAddressLine2: payStub.employer_mailing_address_line2 || org?.address_line2 || undefined,

@@ -100,6 +100,8 @@ export function calculateNigeriaAnnualPaye(input: {
   nhfOptIn?: boolean;
   /** Employee is exempt from Pension Reform Act contributions: no pension and no pension relief. */
   pensionExempt?: boolean;
+  /** Further annual relief (e.g. pension on pensionable one-off pay such as overtime advances). */
+  additionalRelief?: number;
 }): {
   taxableIncome: number;
   tax: number;
@@ -132,11 +134,11 @@ export function calculateNigeriaAnnualPaye(input: {
 
   if (useNta) {
     rentRelief = calculateRentRelief(input.annualRent || 0);
-    taxableIncome = Math.max(0, gross - pension - rentRelief - nhf - life);
+    taxableIncome = Math.max(0, gross - pension - rentRelief - nhf - life - (input.additionalRelief || 0));
     brackets = getNigeriaPayeBrackets();
   } else {
     cra = calculateConsolidatedReliefAllowance(gross);
-    taxableIncome = Math.max(0, gross - cra - pension - nhf - life);
+    taxableIncome = Math.max(0, gross - cra - pension - nhf - life - (input.additionalRelief || 0));
     brackets = getLegacyPitaBrackets();
   }
 

@@ -11,6 +11,8 @@ interface PayRunTotals {
   totalNet: number;
   totalEmployerCpp: number;
   totalEmployerEi: number;
+  /** Advances already paid to employees, deducted from net pay in this run. */
+  totalAdvanceRecovery: number;
 }
 
 interface PayrollAccount {
@@ -28,12 +30,13 @@ type PayrollAccounts = {
   eiPayable?: PayrollAccount;
   incomeTaxPayable?: PayrollAccount;
   cash?: PayrollAccount;
+  staffAdvances?: PayrollAccount;
 };
 
 /**
  * Finds standard payroll GL accounts for an organization.
  */
-async function findPayrollAccounts(organizationId: string): Promise<PayrollAccounts> {
+export async function findPayrollAccounts(organizationId: string): Promise<PayrollAccounts> {
   const { data: accounts } = await supabase
     .from("accounts")
     .select("id, code, name, account_type, is_header, posting_allowed")
@@ -133,6 +136,11 @@ async function findPayrollAccounts(organizationId: string): Promise<PayrollAccou
       namePatterns: ["income tax payable", "tax payable"],
       accountTypes: ["liability"],
     }),
+    staffAdvances: find({
+      preferredNames: ["staff advances", "employee advances", "salary advances", "advances to staff", "staff advance"],
+      namePatterns: ["staff advance", "employee advance", "salary advance", "advances to staff", "advance to employees"],
+      accountTypes: ["asset"],
+    }),
     cash: find({
       codePrefixes: ["1-01-101-0001", "1-01-100-0001"],
       preferredNames: ["operating bank"],
@@ -153,10 +161,13 @@ const fromCents = (n: number): number => n / 100;
  * Uses integer cents arithmetic internally to prevent floating-point errors.
  */
 async function getPayRunTotals(payRunId: string): Promise<PayRunTotals> {
-  const { data: stubs } = await supabase
-    .from("pay_stubs")
-    .select("gross_pay, cpp_contribution, ei_premium, federal_tax, provincial_tax, other_deductions, net_pay, cpp_employer, ei_employer")
-    .eq("pay_run_id", payRunId);
+  const base = "gross_pay, cpp_contribution, ei_premium, federal_tax, provincial_tax, other_deductions, net_pay, cpp_employer, ei_employer";
+  // advance_recovery arrives with the payroll_advances migration; fall back if it isn't there yet.
+  const withAdvances = await supabase.from("pay_stubs").select(`${base}, advance_recovery`).eq("pay_run_id", payRunId);
+  let stubs = withAdvances.data;
+  if (withAdvances.error) {
+    ({ data: stubs } = await supabase.from("pay_stubs").select(base).eq("pay_run_id", payRunId) as unknown as { data: typeof stubs });
+  }
 
   if (!stubs || stubs.length === 0) {
     return {
@@ -169,6 +180,7 @@ async function getPayRunTotals(payRunId: string): Promise<PayRunTotals> {
       totalNet: 0,
       totalEmployerCpp: 0,
       totalEmployerEi: 0,
+      totalAdvanceRecovery: 0,
     };
   }
 
@@ -184,6 +196,7 @@ async function getPayRunTotals(payRunId: string): Promise<PayRunTotals> {
       acc.totalNetCents += toCents(s.net_pay || 0);
       acc.totalEmployerCppCents += toCents(s.cpp_employer || 0);
       acc.totalEmployerEiCents += toCents(s.ei_employer || 0);
+      acc.totalAdvanceRecoveryCents += toCents((s as { advance_recovery?: number | null }).advance_recovery || 0);
       return acc;
     },
     {
@@ -196,6 +209,7 @@ async function getPayRunTotals(payRunId: string): Promise<PayRunTotals> {
       totalNetCents: 0,
       totalEmployerCppCents: 0,
       totalEmployerEiCents: 0,
+      totalAdvanceRecoveryCents: 0,
     }
   );
 
@@ -210,6 +224,7 @@ async function getPayRunTotals(payRunId: string): Promise<PayRunTotals> {
     totalNet: fromCents(totalsInCents.totalNetCents),
     totalEmployerCpp: fromCents(totalsInCents.totalEmployerCppCents),
     totalEmployerEi: fromCents(totalsInCents.totalEmployerEiCents),
+    totalAdvanceRecovery: fromCents(totalsInCents.totalAdvanceRecoveryCents),
   };
 }
 
@@ -346,6 +361,21 @@ export async function postPayrollJournalEntries(
       debit: 0,
       credit: totalIncomeTax,
       memo: "Employee income tax withheld",
+      ...baseDimensions,
+    });
+  }
+
+  // CR Staff advances: advances paid during the period (Dr Staff advances / Cr Bank when paid)
+  // are cleared now that the pay run deducts them from net pay. Without a staff-advances
+  // account, the advance is assumed to have been expensed when paid, so the credit goes to
+  // salaries expense to avoid counting it twice.
+  if (totals.totalAdvanceRecovery > 0) {
+    const account = accounts.staffAdvances || accounts.salariesExpense;
+    accrualLines.push({
+      account_id: account.id,
+      debit: 0,
+      credit: totals.totalAdvanceRecovery,
+      memo: accounts.staffAdvances ? "Advances already paid to employees, recovered" : "Advances already paid (expensed when paid), recovered",
       ...baseDimensions,
     });
   }

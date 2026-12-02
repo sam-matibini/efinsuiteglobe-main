@@ -2,6 +2,7 @@
 import { getPayPeriodsPerYear, type PayFrequency } from '@/lib/payrollCalculator';
 import { periodRegularPay, resolveAdHoc, splitNigeriaRegular, type AdHocInput } from '@/lib/payroll/nigeriaEarnings';
 import { calculateNigeriaPayStub, nigeriaProfileFromStatutory } from '@/lib/payroll/nigeriaPayStub';
+import { allocateRecovery, type AdvancePlan } from '@/lib/payroll/payrollAdvances';
 
 export interface NigeriaPayRunEmployee {
   id: string;
@@ -27,7 +28,12 @@ export interface NigeriaAdHocEntry {
 export type AdHocField = 'incentive' | 'overtime' | 'bonusAdHoc';
 
 /** Period amounts for one employee, in naira. */
-export function nigeriaEntryAmounts(employee: NigeriaPayRunEmployee, entry: NigeriaAdHocEntry, payPeriodEnd: string) {
+export function nigeriaEntryAmounts(
+  employee: NigeriaPayRunEmployee,
+  entry: NigeriaAdHocEntry,
+  payPeriodEnd: string,
+  advances?: { plan: AdvancePlan; overtimePensionable: boolean },
+) {
   const periods = getPayPeriodsPerYear((employee.pay_frequency || 'monthly') as PayFrequency);
   const profile = nigeriaProfileFromStatutory(employee.statutory_profile);
   const regular = employee.annual_salary
@@ -53,6 +59,9 @@ export function nigeriaEntryAmounts(employee: NigeriaPayRunEmployee, entry: Nige
       commission: incentive,
       otherEarnings: 0,
       overtimeAmount: overtime,
+      advanceOvertime: advances?.plan.overtime ?? 0,
+      advanceOtherEarnings: advances?.plan.otherEarnings ?? 0,
+      pensionableExtra: advances?.overtimePensionable ? advances.plan.overtime : 0,
       td1FederalClaim: 0,
       td1ProvincialClaim: 0,
       additionalTaxDeduction: 0,
@@ -67,6 +76,7 @@ export function nigeriaEntryAmounts(employee: NigeriaPayRunEmployee, entry: Nige
     profile,
     payPeriodEnd,
   );
-  return { parts, incentive, overtime, bonus, estimate };
+  const recovery = advances ? allocateRecovery(advances.plan, estimate.netPay).total : 0;
+  return { parts, incentive, overtime, bonus, estimate, advanceEarnings: (advances?.plan.overtime ?? 0) + (advances?.plan.otherEarnings ?? 0), recovery, netAfterAdvances: Math.round((estimate.netPay - recovery) * 100) / 100 };
 }
 

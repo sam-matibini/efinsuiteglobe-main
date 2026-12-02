@@ -35,7 +35,10 @@ export async function loadNgReportData(organizationId: string, period: NgReportP
   let stubs: NgReportStub[] = [];
   if (runs?.length) {
     const byId = new Map(runs.map((r) => [r.id, r]));
-    const { data, error } = await supabase.from('pay_stubs').select(STUB_COLUMNS).in('pay_run_id', runs.map((r) => r.id));
+    const runIds = runs.map((r) => r.id);
+    // Advance columns arrive with the payroll_advances migration; read without them if absent.
+    let { data, error } = await supabase.from('pay_stubs').select(`${STUB_COLUMNS}, advance_overtime, advance_other_earnings, advance_recovery`).in('pay_run_id', runIds);
+    if (error) ({ data, error } = await supabase.from('pay_stubs').select(STUB_COLUMNS).in('pay_run_id', runIds) as unknown as { data: typeof data; error: typeof error });
     if (error) throw error;
     stubs = ((data ?? []) as unknown as Array<Record<string, unknown> & { pay_run_id: string }>).map((s) => {
       const run = byId.get(s.pay_run_id)!;
