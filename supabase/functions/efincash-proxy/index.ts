@@ -69,15 +69,31 @@ Deno.serve(async (req) => {
 
     const admin = createClient(supabaseUrl, serviceKey);
 
-    // Verify user is org admin/owner
-    const { data: isAdmin, error: roleErr } = await admin.rpc('is_org_admin_or_owner', {
+    // Verify the caller can manage this org: org admin/owner, or a platform admin
+    // (global `admin` role in user_roles) — platform admins can open any org.
+    const { data: isOrgAdmin, error: roleErr } = await admin.rpc('is_org_admin_or_owner', {
       p_user_id: userId, p_org_id: input.organization_id,
     });
-    if (roleErr || !isAdmin) {
-      console.log('[efincash-proxy] forbidden (org admin required) -> 403', {
-        user_id: userId, organization_id: input.organization_id, error: roleErr?.message,
+    if (roleErr) {
+      console.error('[efincash-proxy] org admin check failed', { user_id: userId, organization_id: input.organization_id, error: roleErr.message });
+    }
+
+    let isPlatformAdmin = false;
+    if (isOrgAdmin !== true) {
+      const { data: adminRole, error: adminRoleErr } = await admin.rpc('has_role', {
+        _user_id: userId, _role: 'admin',
       });
-      return new Response(JSON.stringify({ error: 'Forbidden: org admin required' }), {
+      if (adminRoleErr) {
+        console.error('[efincash-proxy] platform admin check failed', { user_id: userId, error: adminRoleErr.message });
+      }
+      isPlatformAdmin = adminRole === true;
+    }
+
+    if (isOrgAdmin !== true && !isPlatformAdmin) {
+      console.log('[efincash-proxy] forbidden (org admin or platform admin required) -> 403', {
+        user_id: userId, organization_id: input.organization_id, is_org_admin: isOrgAdmin === true, is_platform_admin: isPlatformAdmin,
+      });
+      return new Response(JSON.stringify({ error: 'Forbidden: organization admin or platform admin required' }), {
         status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
