@@ -1,3 +1,4 @@
+import { effectivePayrollPolicy, type PolicyOrg } from '@/lib/payroll/companyPayrollPolicy';
 /**
  * Payroll advances: money paid to an employee between pay runs.
  *
@@ -162,7 +163,7 @@ export interface PayrollPolicy {
   overtimeAdvancePensionable: boolean;
 }
 
-export function payrollPolicyFrom(org: { payroll_policy?: unknown } | null | undefined): PayrollPolicy {
-  const p = (org?.payroll_policy && typeof org.payroll_policy === 'object' ? org.payroll_policy : {}) as Record<string, unknown>;
+export function payrollPolicyFrom(org: PolicyOrg | null | undefined): PayrollPolicy {
+  const p = effectivePayrollPolicy(org);
   return { overtimeAdvancePensionable: p.overtime_advance_pensionable === true };
 }

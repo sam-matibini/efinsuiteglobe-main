@@ -78,13 +78,26 @@ export function companySalaryBasis(payrollPolicy: unknown): NigeriaSalaryBasis {
 }
 
 /**
+ * The employee's own salary basis, if they have one. "basic" is always a deliberate choice.
+ * "package" was also saved as the employee screen's default, so it counts only when it was
+ * picked on purpose (salary_basis_explicit); otherwise the company default applies.
+ */
+export function employeeSalaryBasis(profile: unknown): NigeriaSalaryBasis | undefined {
+  const p = (profile && typeof profile === 'object' ? profile : {}) as Record<string, unknown>;
+  if (p.salary_basis === 'basic') return 'basic';
+  if (p.salary_basis === 'package' && p.salary_basis_explicit === true) return 'package';
+  return undefined;
+}
+
+/**
  * Reads the Nigerian payroll inputs from an employee's statutory_profile JSON. Unknown keys
- * are ignored. An employee's own salary_basis wins; otherwise the company default applies.
+ * are ignored. The employee's own salary basis wins; otherwise the company default applies
+ * (pass the effective policy, see companyPayrollPolicy.ts).
  */
 export function nigeriaProfileFromStatutory(profile: unknown, payrollPolicy?: unknown): NigeriaPayProfile {
   const p = (profile && typeof profile === 'object' ? profile : {}) as Record<string, unknown>;
   return {
-    salaryBasis: p.salary_basis === 'basic' || p.salary_basis === 'package' ? p.salary_basis : companySalaryBasis(payrollPolicy),
+    salaryBasis: employeeSalaryBasis(p) ?? companySalaryBasis(payrollPolicy),
     annualRent: num(p.annual_rent),
     lifeAssurancePremium: num(p.life_assurance_premium),
     nhfOptIn: bool(p.nhf_opt_in) ?? (typeof p.nhf_number === 'string' && p.nhf_number.trim() !== '' ? true : undefined),
