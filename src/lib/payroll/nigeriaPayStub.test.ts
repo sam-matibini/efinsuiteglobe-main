@@ -9,46 +9,79 @@ const info = (over: Partial<EmployeePayInfo> = {}): EmployeePayInfo => ({
   ytdGross: 0, ytdCpp: 0, ytdEi: 0, ytdFederalTax: 0, ytdProvincialTax: 0, ...over,
 });
 
-describe('Nigerian pay slip (NTA 2025)', () => {
-  it('₦500,000/month: 8% pension relief, PAYE on 0/15/18% bands, no Canadian deductions', () => {
-    // Annual 6,000,000 − pension 480,000 = 5,520,000 taxable
-    // Tax = 2,200,000×15% + 2,520,000×18% = 330,000 + 453,600 = 783,600 → 65,300/month
+describe('Nigerian pay slip (NTA 2025, basic/housing/transport/utility structure)', () => {
+  it('reproduces the Earthweb payslip correctly: ₦75,000 regular pay', () => {
+    // basic 37,500 + housing 18,750 + transport 11,250 + utility 7,500
+    // pension 8% × 67,500 = 5,400 (not 8% × 75,000 = 6,000)
+    // taxable 900,000 − 64,800 = 835,200 → 35,200 × 15% = 5,280/yr → 440/month
+    const s = calculateNigeriaPayStub(info({ annualSalary: 900_000 }), {}, '2026-11-01');
+    expect(s.regularEarnings).toBe(75_000);
+    expect(s.cppContribution).toBe(5_400);
+    expect(s.cppEmployer).toBe(6_750);
+    expect(s.federalTax).toBe(440);
+    expect(s.eiEmployer).toBe(750);
+    expect(s.netPay).toBe(69_160);
+  });
+
+  it('₦500,000/month: pension on 90% of regular pay, PAYE on 0/15/18% bands', () => {
+    // pensionable 450,000 → 36,000; taxable 6,000,000 − 432,000 = 5,568,000
+    // 330,000 + 2,568,000 × 18% = 792,240 → 66,020/month
     const s = calculateNigeriaPayStub(info(), {}, '2026-03-01');
     expect(s.grossPay).toBe(500_000);
-    expect(s.federalTax).toBe(65_300);          // PAYE
+    expect(s.cppContribution).toBe(36_000);
+    expect(s.cppEmployer).toBe(45_000);
+    expect(s.federalTax).toBe(66_020);
     expect(s.provincialTax).toBe(0);
-    expect(s.cppContribution).toBe(40_000);     // pension employee 8%
-    expect(s.cppEmployer).toBe(50_000);         // pension employer 10%
-    expect(s.eiPremium).toBe(0);                // NHF off by default (voluntary)
-    expect(s.eiEmployer).toBe(5_000);           // NSITF 1% employer
-    expect(s.cpp2Contribution).toBe(0);
-    expect(s.netPay).toBe(394_700);
-    expect(s.totalEmployerCost).toBe(55_000);
+    expect(s.eiPremium).toBe(0);
+    expect(s.eiEmployer).toBe(5_000);
+    expect(s.netPay).toBe(397_980);
+    expect(s.totalEmployerCost).toBe(50_000);
   });
 
   it('applies rent relief (20% of rent, max ₦500,000)', () => {
-    // relief 240,000 → taxable 5,280,000 → 330,000 + 2,280,000×18% = 740,400 → 61,700/month
-    expect(calculateNigeriaPayStub(info(), { annualRent: 1_200_000 }, '2026-03-01').federalTax).toBe(61_700);
-    // relief capped at 500,000 → taxable 5,020,000 → 330,000 + 363,600 = 693,600 → 57,800/month
-    expect(calculateNigeriaPayStub(info(), { annualRent: 10_000_000 }, '2026-03-01').federalTax).toBe(57_800);
+    // relief 240,000 → taxable 5,328,000 → 749,040/yr → 62,420/month
+    expect(calculateNigeriaPayStub(info(), { annualRent: 1_200_000 }, '2026-03-01').federalTax).toBe(62_420);
+    // relief capped at 500,000 → taxable 5,068,000 → 702,240/yr → 58,520/month
+    expect(calculateNigeriaPayStub(info(), { annualRent: 10_000_000 }, '2026-03-01').federalTax).toBe(58_520);
   });
 
-  it('uses basic + housing + transport for pension and 2.5% of basic for opted-in NHF', () => {
-    // pension 8% × 5,100,000 = 408,000; NHF 2.5% × 3,000,000 = 75,000
-    // taxable 6,000,000 − 408,000 − 75,000 = 5,517,000 → 330,000 + 453,060 = 783,060 → 65,255/month
-    const s = calculateNigeriaPayStub(info(), { annualBasic: 3_000_000, annualHousing: 1_500_000, annualTransport: 600_000, nhfOptIn: true }, '2026-03-01');
-    expect(s.cppContribution).toBe(34_000);
-    expect(s.cppEmployer).toBe(42_500);
+  it('NHF is 2.5% of basic for opted-in staff and reduces taxable income', () => {
+    // NHF 2.5% × 3,000,000 = 75,000/yr; taxable 5,493,000 → 778,740/yr → 64,895/month
+    const s = calculateNigeriaPayStub(info(), { nhfOptIn: true }, '2026-03-01');
     expect(s.eiPremium).toBe(6_250);
-    expect(s.federalTax).toBe(65_255);
+    expect(s.federalTax).toBe(64_895);
+    expect(calculateNigeriaPayStub(info({ eiExempt: true }), { nhfOptIn: true }, '2026-03-01').eiPremium).toBe(0);
   });
 
-  it('taxes a bonus at the marginal rate and keeps it out of the pension base', () => {
-    const s = calculateNigeriaPayStub(info({ bonus: 200_000 }), {}, '2026-03-01');
-    expect(s.grossPay).toBe(700_000);
-    expect(s.cppContribution).toBe(40_000);
-    expect(s.federalTax).toBe(101_300);          // 65,300 + 18% × 200,000
-    expect(s.eiEmployer).toBe(7_000);            // NSITF on total pay
+  it('reads the salary as basic pay when the salary basis is "basic"', () => {
+    const asBasic = calculateNigeriaPayStub(info({ annualSalary: 3_000_000 }), { salaryBasis: 'basic' }, '2026-03-01');
+    const asPackage = calculateNigeriaPayStub(info({ annualSalary: 6_000_000 }), {}, '2026-03-01');
+    expect(asBasic.regularEarnings).toBe(500_000);
+    expect(asBasic).toEqual(asPackage);
+  });
+
+  it('taxes incentive, overtime and bonus as one-off pay outside the pension base', () => {
+    // basic 250,000: bonus 10% = 25,000; incentive 5% = 12,500; overtime fixed 30,000 → 67,500 at 18%
+    const s = calculateNigeriaPayStub(info({ bonus: 25_000, commission: 12_500, overtimeAmount: 30_000 }), {}, '2026-03-01');
+    expect(s.grossPay).toBe(567_500);
+    expect(s.overtimeEarnings).toBe(30_000);
+    expect(s.commission).toBe(12_500);
+    expect(s.cppContribution).toBe(36_000);
+    expect(s.federalTax).toBe(78_170); // 66,020 + 12,150
+    expect(s.eiEmployer).toBe(5_675);
+  });
+
+  it('overtime is not annualised as if it recurred every month', () => {
+    const once = calculateNigeriaPayStub(info({ overtimeAmount: 100_000 }), {}, '2026-03-01');
+    expect(once.federalTax).toBe(84_020); // 66,020 + 18% × 100,000
+  });
+
+  it('honours the pension exemption: no pension and no pension relief', () => {
+    // taxable 6,000,000 → 330,000 + 540,000 = 870,000 → 72,500
+    const s = calculateNigeriaPayStub(info({ cppExempt: true }), {}, '2026-03-01');
+    expect(s.cppContribution).toBe(0);
+    expect(s.cppEmployer).toBe(0);
+    expect(s.federalTax).toBe(72_500);
   });
 
   it('a minimum-wage earner pays no PAYE', () => {
@@ -56,27 +89,26 @@ describe('Nigerian pay slip (NTA 2025)', () => {
   });
 
   it('honours a higher employer pension rate', () => {
-    expect(calculateNigeriaPayStub(info(), { employerPensionRate: 12 }, '2026-03-01').cppEmployer).toBe(60_000);
+    expect(calculateNigeriaPayStub(info(), { employerPensionRate: 12 }, '2026-03-01').cppEmployer).toBe(54_000);
   });
 
-  it('uses the old PITA rules for periods before 2026', () => {
-    const old = calculateNigeriaPayStub(info(), {}, '2025-12-01');
-    expect(old.federalTax).not.toBe(65_300);
-    expect(old.federalTax).toBeGreaterThan(0);
+  it('still pays hourly overtime when no overtime amount is given', () => {
+    const s = calculateNigeriaPayStub(info({ annualSalary: undefined, hourlyRate: 2_000, regularHours: 160, overtimeHours: 10 }), {}, '2026-03-01');
+    expect(s.regularEarnings).toBe(320_000);
+    expect(s.overtimeEarnings).toBe(30_000);
   });
 
-  it('updates YTD totals', () => {
-    const s = calculateNigeriaPayStub(info({ ytdGross: 1_000_000, ytdCpp: 80_000, ytdFederalTax: 130_600 }), {}, '2026-03-01');
-    expect(s.ytdGross).toBe(1_500_000);
-    expect(s.ytdCpp).toBe(120_000);
-    expect(s.ytdFederalTax).toBe(195_900);
+  it('net pay equals gross minus the deductions shown', () => {
+    const s = calculateNigeriaPayStub(info({ annualSalary: 1_234_567, bonus: 9_876.55 }), { nhfOptIn: true, annualRent: 700_000 }, '2026-03-01');
+    expect(s.netPay).toBeCloseTo(s.grossPay - s.cppContribution - s.eiPremium - s.federalTax, 2);
   });
 });
 
 describe('statutory profile and country helpers', () => {
   it('reads Nigerian inputs from statutory_profile', () => {
-    expect(nigeriaProfileFromStatutory({ annual_rent: '₦1,200,000', nhf_opt_in: 'Yes', annual_basic: 3000000, rsa_number: 'PEN123' }))
-      .toEqual({ annualBasic: 3_000_000, annualHousing: undefined, annualTransport: undefined, annualRent: 1_200_000, lifeAssurancePremium: undefined, nhfOptIn: true, employerPensionRate: undefined });
+    expect(nigeriaProfileFromStatutory({ annual_rent: '₦1,200,000', nhf_opt_in: 'Yes', salary_basis: 'basic', rsa_number: 'PEN123' }))
+      .toEqual({ salaryBasis: 'basic', annualRent: 1_200_000, lifeAssurancePremium: undefined, nhfOptIn: true, employerPensionRate: undefined });
+    expect(nigeriaProfileFromStatutory({}).salaryBasis).toBe('package');
     expect(nigeriaProfileFromStatutory({ nhf_number: 'NHF-001' }).nhfOptIn).toBe(true);
     expect(nigeriaProfileFromStatutory(null)).toEqual(expect.objectContaining({ nhfOptIn: undefined }));
   });

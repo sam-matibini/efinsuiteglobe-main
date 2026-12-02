@@ -1,3 +1,4 @@
+import { periodRegularPay, splitNigeriaRegular } from '@/lib/payroll/nigeriaEarnings';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -104,6 +105,15 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
     ei_exempt: false,
   });
 
+  // Nigeria: PAYE reliefs and pay structure, stored in employees.statutory_profile.
+  const [ngTax, setNgTax] = useState({
+    salary_basis: 'package' as 'package' | 'basic',
+    annual_rent: '',
+    nhf_opt_in: false,
+    nhf_number: '',
+    life_assurance_premium: '',
+  });
+
   // TD1 form data
   const [td1Data, setTd1Data] = useState({
     basic_personal_amount: 0,
@@ -164,6 +174,16 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
         ? existingComp
         : getDefaultCompensationStructure(countryCode));
       setActiveTab('personal');
+      {
+        const sp = ((employee as { statutory_profile?: unknown }).statutory_profile ?? {}) as Record<string, unknown>;
+        setNgTax({
+          salary_basis: sp.salary_basis === 'basic' ? 'basic' : 'package',
+          annual_rent: sp.annual_rent != null ? String(sp.annual_rent) : '',
+          nhf_opt_in: sp.nhf_opt_in === true || sp.nhf_opt_in === 'true' || sp.nhf_opt_in === 'yes',
+          nhf_number: typeof sp.nhf_number === 'string' ? sp.nhf_number : '',
+          life_assurance_premium: sp.life_assurance_premium != null ? String(sp.life_assurance_premium) : '',
+        });
+      }
       if (isCA) loadTD1Data(employee.id);
     }
   }, [employee, open]);
@@ -279,6 +299,21 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
         ei_exempt: formData.ei_exempt,
         compensation_structure: compStructure as any,
       };
+      if (countryCode === 'NG') {
+        const existing = ((employee as { statutory_profile?: unknown }).statutory_profile ?? {}) as Record<string, unknown>;
+        const amount = (v: string) => {
+          const n = parseFloat(v.replace(/[₦,\s]/g, ''));
+          return Number.isFinite(n) && n > 0 ? n : null;
+        };
+        updateData.statutory_profile = {
+          ...existing,
+          salary_basis: ngTax.salary_basis,
+          annual_rent: amount(ngTax.annual_rent),
+          nhf_opt_in: ngTax.nhf_opt_in,
+          nhf_number: ngTax.nhf_number.trim() || null,
+          life_assurance_premium: amount(ngTax.life_assurance_premium),
+        };
+      }
 
       const { error } = await supabase
         .from('employees')
@@ -381,7 +416,7 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
         </DialogHeader>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className={`grid w-full ${isCA ? 'grid-cols-5' : 'grid-cols-4'}`}>
+          <TabsList className={`grid w-full ${isCA || countryCode === 'NG' ? 'grid-cols-5' : 'grid-cols-4'}`}>
             <TabsTrigger value="personal" className="flex items-center gap-1 text-xs">
               <User className="w-3.5 h-3.5" />
               Personal
@@ -394,10 +429,10 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
               <DollarSign className="w-3.5 h-3.5" />
               Compensation
             </TabsTrigger>
-            {isCA && (
+            {(isCA || countryCode === 'NG') && (
               <TabsTrigger value="tax" className="flex items-center gap-1 text-xs">
                 <FileText className="w-3.5 h-3.5" />
-                TD1 Tax
+                {isCA ? 'TD1 Tax' : 'PAYE & Reliefs'}
               </TabsTrigger>
             )}
             <TabsTrigger value="guarantors" className="flex items-center gap-1 text-xs">
@@ -730,16 +765,81 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
 
           {/* TD1 Tax Tab — Canada only. Other countries show a localized note. */}
           <TabsContent value="tax" className="space-y-4 mt-4">
-            {!isCA && (
+            {countryCode === 'NG' && (() => {
+              const periods = formData.pay_frequency === 'weekly' ? 52 : formData.pay_frequency === 'bi_weekly' ? 26 : formData.pay_frequency === 'semi_monthly' ? 24 : 12;
+              const salary = parseFloat(formData.annual_salary) || 0;
+              const parts = splitNigeriaRegular(periodRegularPay(salary, periods, ngTax.salary_basis));
+              const rent = parseFloat(ngTax.annual_rent.replace(/[₦,\s]/g, '')) || 0;
+              const relief = Math.min(rent * 0.2, 500_000);
+              const ngn = (n: number) => new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN' }).format(n);
+              return (
+                <div className="space-y-4">
+                  <Card className="p-4 space-y-3">
+                    <h4 className="font-medium">Pay structure</h4>
+                    <div className="space-y-2">
+                      <Label>The annual salary on the Compensation tab is</Label>
+                      <Select value={ngTax.salary_basis} onValueChange={(v) => setNgTax({ ...ngTax, salary_basis: v as 'package' | 'basic' })}>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="package">Total regular pay (basic + housing + transport + utility)</SelectItem>
+                          <SelectItem value="basic">Basic pay only</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {salary > 0 && (
+                      <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm rounded-md bg-muted/40 p-3">
+                        <span className="text-muted-foreground">Basic</span><span className="text-right font-mono">{ngn(parts.basic)}</span>
+                        <span className="text-muted-foreground">Housing (50% of basic)</span><span className="text-right font-mono">{ngn(parts.housing)}</span>
+                        <span className="text-muted-foreground">Transport (30% of basic)</span><span className="text-right font-mono">{ngn(parts.transport)}</span>
+                        <span className="text-muted-foreground">Utility/other (20% of basic)</span><span className="text-right font-mono">{ngn(parts.utility)}</span>
+                        <span className="font-medium">Regular pay per period</span><span className="text-right font-mono font-medium">{ngn(parts.total)}</span>
+                        <span className="text-muted-foreground">Pensionable (basic + housing + transport)</span><span className="text-right font-mono">{ngn(parts.pensionable)}</span>
+                      </div>
+                    )}
+                  </Card>
+                  <Card className="p-4 space-y-3">
+                    <h4 className="font-medium">PAYE reliefs (Nigeria Tax Act 2025)</h4>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label>Annual rent paid (₦)</Label>
+                        <Input inputMode="decimal" value={ngTax.annual_rent} onChange={e => setNgTax({ ...ngTax, annual_rent: e.target.value })} placeholder="e.g. 1,200,000" />
+                        <p className="text-xs text-muted-foreground">
+                          Rent relief is 20% of rent, up to ₦500,000 a year{rent > 0 ? ` — ${ngn(relief)}` : ''}. Keep the tenancy agreement or receipts on file.
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Life assurance premium (₦ a year)</Label>
+                        <Input inputMode="decimal" value={ngTax.life_assurance_premium} onChange={e => setNgTax({ ...ngTax, life_assurance_premium: e.target.value })} placeholder="0" />
+                      </div>
+                    </div>
+                    <div className="flex items-start space-x-3">
+                      <Checkbox id="nhf_opt_in" checked={ngTax.nhf_opt_in} onCheckedChange={(c) => setNgTax({ ...ngTax, nhf_opt_in: c === true })} />
+                      <div className="space-y-1 leading-none">
+                        <Label htmlFor="nhf_opt_in">Contributes to the National Housing Fund (2.5% of basic)</Label>
+                        <p className="text-xs text-muted-foreground">Voluntary for private-sector staff. NHF is deducted from pay and reduces taxable income.</p>
+                      </div>
+                    </div>
+                    {ngTax.nhf_opt_in && (
+                      <div className="space-y-2">
+                        <Label>NHF number</Label>
+                        <Input value={ngTax.nhf_number} onChange={e => setNgTax({ ...ngTax, nhf_number: e.target.value })} />
+                      </div>
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      PAYE each pay run: regular pay is annualised, then pension (8% of basic + housing + transport), NHF, life assurance and rent relief are deducted and the 0%–25% bands applied. Incentive, overtime and bonus are taxed at the employee&apos;s marginal rate. The Consolidated Relief Allowance was abolished on 1 January 2026.
+                    </p>
+                  </Card>
+                </div>
+              );
+            })()}
+            {!isCA && countryCode !== 'NG' && (
               <Card className="p-4 bg-muted/30">
                 <h4 className="font-medium mb-2 flex items-center gap-2">
                   <FileText className="w-4 h-4" />
                   Tax Relief — {countryConfig.name}
                 </h4>
                 <p className="text-sm text-muted-foreground">
-                  {countryCode === 'NG'
-                    ? 'Nigeria does not use a TD1-style tax credit certificate. PAYE is computed automatically each pay run under the Nigeria Tax Act 2025 (from 1 Jan 2026): pension (8%), NHF (if opted in), NHIS and life assurance are deducted, rent relief applies (20% of annual rent, max ₦500,000), then the 0%–25% bands. The Consolidated Relief Allowance (CRA) was abolished.'
-                    : `${countryConfig.name} does not use the Canadian TD1 form. Statutory deductions and reliefs are applied automatically during payroll processing based on ${countryConfig.name} rules.`}
+                  {`${countryConfig.name} does not use the Canadian TD1 form. Statutory deductions and reliefs are applied automatically during payroll processing based on ${countryConfig.name} rules.`}
                 </p>
               </Card>
             )}

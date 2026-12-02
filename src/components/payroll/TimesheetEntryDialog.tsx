@@ -27,6 +27,9 @@ import { useCurrentOrganization } from '@/hooks/useOrganization';
 import { getCountryLocalization } from '@/data/countryLocalizations';
 import { getLocaleForCountry } from '@/lib/localizedCurrencyFormatter';
 import { usePayrollLocalization } from '@/hooks/usePayrollLocalization';
+import { NigeriaPayRunInputs } from '@/components/payroll/NigeriaPayRunInputs';
+import { nigeriaEntryAmounts, type AdHocField } from '@/lib/payroll/nigeriaPayRunAmounts';
+import type { AdHocInput } from '@/lib/payroll/nigeriaEarnings';
 
 interface Employee {
   id: string;
@@ -37,6 +40,9 @@ interface Employee {
   pay_frequency: string;
   annual_salary: number | null;
   hourly_rate: number | null;
+  statutory_profile?: unknown;
+  cpp_exempt?: boolean | null;
+  ei_exempt?: boolean | null;
 }
 
 interface ApprovedTimesheet {
@@ -59,6 +65,10 @@ interface TimesheetEntry {
   selected: boolean;
   hasApprovedTimesheet: boolean;
   timesheetId?: string;
+  // Nigeria: ad hoc pay as % of basic or a fixed amount.
+  incentive?: AdHocInput;
+  overtime?: AdHocInput;
+  bonusAdHoc?: AdHocInput;
 }
 
 interface TimesheetEntryDialogProps {
@@ -87,6 +97,8 @@ export function TimesheetEntryDialog({
   const { processPayRun } = usePayrollProcessing();
   const { payrollConfig, countryCode } = usePayrollLocalization();
 
+  const isNg = countryCode === 'NG';
+  const payPeriodEndStr = format(periodEnd, 'yyyy-MM-dd');
   const localization = getCountryLocalization(countryCode);
   const locale = getLocaleForCountry(countryCode);
 
@@ -184,7 +196,12 @@ export function TimesheetEntryDialog({
     }));
   };
 
+  const updateAdHoc = (employeeId: string, field: AdHocField, value: AdHocInput) => {
+    setTimesheets(prev => ({ ...prev, [employeeId]: { ...prev[employeeId], [field]: value } }));
+  };
+
   const calculateGrossPay = (employee: Employee, entry: TimesheetEntry): number => {
+    if (isNg) return nigeriaEntryAmounts(employee, entry, payPeriodEndStr).estimate.grossPay;
     if (employee.annual_salary) {
       // Salaried employee - calculate per-period amount
       const periodsPerYear = employee.pay_frequency === 'weekly' ? 52 
@@ -231,6 +248,20 @@ export function TimesheetEntryDialog({
       .filter(emp => timesheets[emp.id]?.selected)
       .map(emp => {
         const entry = timesheets[emp.id];
+        if (isNg) {
+          const ng = nigeriaEntryAmounts(emp, entry, payPeriodEndStr);
+          return {
+            employeeId: emp.id,
+            regularHours: entry.regularHours,
+            overtimeHours: 0,
+            vacationHours: 0,
+            sickHours: 0,
+            bonus: ng.bonus,
+            commission: ng.incentive, // stored as incentive on Nigerian slips
+            otherEarnings: 0,
+            overtimeAmount: ng.overtime,
+          };
+        }
         return {
           employeeId: emp.id,
           regularHours: entry.regularHours,
@@ -275,11 +306,11 @@ export function TimesheetEntryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-6xl max-h-[90vh] overflow-hidden flex flex-col">
+      <DialogContent className={`${isNg ? 'sm:max-w-[1400px]' : 'sm:max-w-6xl'} max-h-[90vh] overflow-hidden flex flex-col`}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Clock className="w-5 h-5" />
-            Timesheet Entry
+            {isNg ? 'Pay Run Inputs' : 'Timesheet Entry'}
           </DialogTitle>
           <p className="text-sm text-muted-foreground">
             Pay Period: {format(periodStart, 'MMM d')} - {format(periodEnd, 'MMM d, yyyy')}
@@ -299,6 +330,17 @@ export function TimesheetEntryDialog({
             </div>
             <p className="text-xl font-bold text-success">{approvedCount}</p>
           </Card>
+          {isNg ? (
+            <Card className="p-3">
+              <p className="text-xs text-muted-foreground">Est. Net Pay</p>
+              <p className="text-xl font-bold">
+                {formatCurrency(employees.reduce((sum, emp) => {
+                  const entry = timesheets[emp.id];
+                  return entry?.selected ? sum + nigeriaEntryAmounts(emp, entry, payPeriodEndStr).estimate.netPay : sum;
+                }, 0))}
+              </p>
+            </Card>
+          ) : (
           <Card className="p-3">
             <p className="text-xs text-muted-foreground">Total Hours</p>
             <p className="text-xl font-bold">
@@ -308,6 +350,7 @@ export function TimesheetEntryDialog({
                 .toFixed(1)}
             </p>
           </Card>
+          )}
           <Card className="p-3">
             <p className="text-xs text-muted-foreground">Est. Gross Pay</p>
             <p className="text-xl font-bold text-success">{formatCurrency(totalGrossPay)}</p>
@@ -326,6 +369,16 @@ export function TimesheetEntryDialog({
               <p className="text-muted-foreground">No active employees found</p>
               <p className="text-xs text-muted-foreground">Add employees first to create timesheets</p>
             </div>
+          ) : isNg ? (
+            <NigeriaPayRunInputs
+              employees={employees}
+              entries={timesheets}
+              payPeriodEnd={payPeriodEndStr}
+              formatCurrency={formatCurrency}
+              onToggle={(id, sel) => updateTimesheet(id, 'selected', sel)}
+              onToggleAll={selectAll}
+              onAdHocChange={updateAdHoc}
+            />
           ) : (
             <Table>
               <TableHeader className="sticky top-0 bg-background z-10">

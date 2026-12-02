@@ -40,7 +40,8 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useCurrentOrganization } from '@/hooks/useOrganization';
 import { toast } from 'sonner';
-import { downloadPayStubPdf, generatePayStubPdf, type PayStubData } from '@/lib/generatePayStubPdf';
+import { downloadPayStubPdf, generatePayStubPdf, withPayslipBranding, type PayStubData } from '@/lib/generatePayStubPdf';
+import { applyPayslipYtd, sumPayslipYtd, ytdRowsFor } from '@/lib/payroll/payslipYtd';
 
 import { orgCurrencySymbol } from '@/lib/orgCurrency';
 const statusConfig: Record<TimesheetStatus, { label: string; color: string; icon: React.ElementType }> = {
@@ -74,7 +75,7 @@ export default function EmployeeSelfService() {
       if (!currentEmployee?.id) return [];
       const { data, error } = await supabase
         .from('pay_stubs')
-        .select('*, pay_runs(pay_period_start, pay_period_end, pay_date)')
+        .select('*, pay_runs(pay_period_start, pay_period_end, pay_date, status)')
         .eq('employee_id', currentEmployee.id)
         .order('created_at', { ascending: false })
         .limit(12);
@@ -151,6 +152,8 @@ export default function EmployeeSelfService() {
       ytdEi: stub.ytd_ei || 0,
       ytdFederalTax: stub.ytd_federal_tax || 0,
       ytdProvincialTax: stub.ytd_provincial_tax || 0,
+      employerPension: stub.cpp_employer || 0,
+      employerSocial: stub.ei_employer || 0,
 
       companyName: org?.legal_name || org?.name || undefined,
       companyAddressLine1: stub.employer_mailing_address_line1 || org?.address_line1 || undefined,
@@ -162,26 +165,37 @@ export default function EmployeeSelfService() {
     };
   };
 
-  const handleDownloadPayStub = (stub: any) => {
-    const data = buildPayStubData(stub);
-    if (!data) {
-      toast.error('This pay stub is missing pay period details');
-      return;
-    }
-    downloadPayStubPdf(data);
+  // YTD per line from this employee's stubs in the same year, up to this pay period.
+  const ytdFor = (stub: any) => {
+    const end = stub?.pay_runs?.pay_period_end;
+    if (!end) return undefined;
+    const rows = (payStubs ?? []).map((s: any) => ({ ...s, pay_period_end: s.pay_runs?.pay_period_end, status: s.pay_runs?.status }));
+    return sumPayslipYtd(ytdRowsFor(rows, end));
   };
 
-  const handleViewPayStub = (stub: any) => {
-    const data = buildPayStubData(stub);
+  const handleDownloadPayStub = async (stub: any) => {
+    const raw = buildPayStubData(stub);
+    const data = raw ? applyPayslipYtd(raw, ytdFor(stub)) : raw;
     if (!data) {
       toast.error('This pay stub is missing pay period details');
       return;
     }
+    downloadPayStubPdf(await withPayslipBranding(data, organization));
+  };
 
-    const doc = generatePayStubPdf(data);
-    const pdfBlob = doc.output('blob');
-    const pdfUrl = URL.createObjectURL(pdfBlob);
-    window.open(pdfUrl, '_blank');
+  const handleViewPayStub = async (stub: any) => {
+    const raw = buildPayStubData(stub);
+    const data = raw ? applyPayslipYtd(raw, ytdFor(stub)) : raw;
+    if (!data) {
+      toast.error('This pay stub is missing pay period details');
+      return;
+    }
+    // Open the tab first (inside the click) so pop-up blockers allow it, then fill it.
+    const win = window.open('', '_blank');
+    const doc = generatePayStubPdf(await withPayslipBranding(data, organization));
+    const pdfUrl = URL.createObjectURL(doc.output('blob'));
+    if (win) win.location.href = pdfUrl;
+    else window.open(pdfUrl, '_blank');
   };
 
   if (isLoading) {

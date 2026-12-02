@@ -181,6 +181,32 @@ export interface PayrollLineInput {
   nhis_employee?: number;
   life_assurance_premium?: number;
   pension_base?: number | null;   // per-period base for pension contribution ledger row
+  annual_rent?: number;           // for rent relief (NTA 2025)
+  /**
+   * PAYE actually deducted on the pay slip for this period. When given, the ledger records
+   * this amount so it always agrees with the slip (the slip taxes one-off pay — bonus,
+   * overtime, incentive — at the marginal rate instead of annualising it).
+   */
+  paye_amount?: number;
+}
+
+/** Use the pay slip's PAYE when supplied, keeping the ledger's working for reference. */
+export function alignToPayslip(result: NgCalculationResult, payslipAmount: number | undefined): NgCalculationResult {
+  if (payslipAmount === undefined || !Number.isFinite(payslipAmount)) return result;
+  const amount = Math.round(payslipAmount * 100) / 100;
+  if (Math.abs(amount - result.tax_amount) < 0.01) return result;
+  return {
+    ...result,
+    tax_amount: amount,
+    journal_template: { ...result.journal_template, amount },
+    breakdown: {
+      ...result.breakdown,
+      steps: [
+        ...(result.breakdown?.steps ?? []),
+        { label: 'PAYE per pay slip (one-off pay taxed at marginal rate)', value: amount },
+      ],
+    },
+  };
 }
 
 export interface PayrollPostContext {
@@ -217,14 +243,16 @@ export async function recordPayrollTaxes(ctx: PayrollPostContext): Promise<strin
         nhfEmployee: (stub.nhf_employee ?? 0) * periods,
         nhisEmployee: (stub.nhis_employee ?? 0) * periods,
         lifeAssurancePremium: stub.life_assurance_premium ?? 0,
+        annualRent: stub.annual_rent ?? 0,
         periodsPerYear: periods,
       },
       reliefs,
     );
+    const payeResult = alignToPayslip(paye, stub.paye_amount);
 
     const pid = await writeTaxLedger({
       organization_id: ctx.organization_id,
-      result: paye,
+      result: payeResult,
       source_type: 'payroll_line',
       source_id: stub.pay_stub_id,
       source_parent_id: ctx.pay_run_id,

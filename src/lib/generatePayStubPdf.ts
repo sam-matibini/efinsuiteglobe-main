@@ -3,6 +3,11 @@ import { parseLocalDate } from '@/lib/utils';
 import { getPayrollPdfConfig } from '@/lib/payroll/slipFieldMapping';
 import { getPayrollLocalization } from '@/data/payrollLocalization';
 import { buildPdfCurrencyFormatter } from '@/lib/payroll/pdfCurrency';
+import { firstCountryCode } from '@/lib/payroll/countryCode';
+import type { PayslipAmounts } from '@/lib/payroll/payslipLines';
+import { generateClassicPayslip } from '@/lib/payroll/classicPayslipPdf';
+import { getDocumentLogoUrl } from '@/lib/getDocumentLogo';
+import type { Organization } from '@/hooks/useOrganization';
 
 
 export interface PayStubData {
@@ -55,6 +60,18 @@ export interface PayStubData {
   ytdEi: number;
   ytdFederalTax: number;
   ytdProvincialTax: number;
+
+  // Employer contributions (not deducted from pay). Nigeria: pension 10% + NSITF 1%.
+  employerPension?: number;
+  employerSocial?: number;
+
+  // Line-by-line YTD (see lib/payroll/payslipYtd). When omitted, earnings show no YTD.
+  ytdEarnings?: PayslipAmounts['ytdEarnings'];
+  ytdOtherDeductions?: number;
+  ytdTotalDeductions?: number;
+  ytdNetPay?: number;
+  ytdEmployerPension?: number;
+  ytdEmployerSocial?: number;
 
   // Company Info
   companyName?: string;
@@ -131,6 +148,24 @@ export function buildAddressLines(opts: {
   return [];
 }
 
+/** Resolve the slip's country from the data (stored as "NG" or "Nigeria" on most records). */
+export function payStubCountry(data: PayStubData): string {
+  return firstCountryCode([data.countryCode, data.companyCountry, data.employeeCountry], 'CA');
+}
+
+/**
+ * Fill in the country and the organisation's payroll logo (Settings → document logos).
+ * Use before generating a slip from any screen so every path brands it the same way.
+ */
+export async function withPayslipBranding(
+  data: PayStubData,
+  organization: Partial<Organization> | null | undefined,
+): Promise<PayStubData> {
+  const countryCode = firstCountryCode([data.countryCode, organization?.country, data.companyCountry, data.employeeCountry], 'CA');
+  const logoDataUrl = data.logoDataUrl ?? (await loadImageAsDataUrl(getDocumentLogoUrl(organization as Organization, 'payroll')));
+  return { ...data, countryCode, logoDataUrl };
+}
+
 export function generatePayStubPdf(data: PayStubData): jsPDF {
   const doc = new jsPDF();
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -139,8 +174,33 @@ export function generatePayStubPdf(data: PayStubData): jsPDF {
   const rightCol = pageWidth / 2 + 10;
   let y = 20;
 
-  const formatCurrency = buildFormatCurrency(data.countryCode);
-  const labels = getPayrollPdfConfig(data.countryCode || 'CA').payStub;
+  const countryCode = payStubCountry(data);
+  const isNg = countryCode === 'NG';
+  if (isNg) {
+    return generateClassicPayslip({
+      ...data,
+      countryCode,
+      employeeAddressLines: buildAddressLines({
+        line1: data.employeeAddressLine1,
+        line2: data.employeeAddressLine2,
+        city: data.employeeCity,
+        region: data.employeeProvince,
+        postalCode: data.employeePostalCode,
+        country: data.employeeCountry,
+        fallback: data.employeeAddress,
+      }),
+      companyAddressLines: buildAddressLines({
+        line1: data.companyAddressLine1,
+        line2: data.companyAddressLine2,
+        city: data.companyCity,
+        region: data.companyProvince,
+        postalCode: data.companyPostalCode,
+        country: data.companyCountry,
+      }),
+    });
+  }
+  const formatCurrency = buildFormatCurrency(countryCode);
+  const labels = getPayrollPdfConfig(countryCode).payStub;
 
 
   // ==== Header: logo + company name (left) / employer mailing address (right) ====
@@ -154,9 +214,11 @@ export function generatePayStubPdf(data: PayStubData): jsPDF {
   let nameStartX = leftMargin;
   if (data.logoDataUrl) {
     try {
-      const logoW = 18;
+      // Keep the logo's proportions inside an 18 × 32 mm box.
+      const props = doc.getImageProperties(data.logoDataUrl);
       const logoH = 14;
-      doc.addImage(data.logoDataUrl, data.logoMimeType || 'PNG', leftMargin, headerTop - 4, logoW, logoH);
+      const logoW = Math.min(32, Math.max(10, (props.width / props.height) * logoH));
+      doc.addImage(data.logoDataUrl, props.fileType || data.logoMimeType || 'PNG', leftMargin, headerTop - 4, logoW, logoH);
       nameStartX = leftMargin + logoW + 3;
     } catch {
       // ignore bad image, continue with text only
@@ -255,107 +317,109 @@ export function generatePayStubPdf(data: PayStubData): jsPDF {
 
   y = Math.max(leftY, rightY) + 4;
 
-  // Earnings Section
-  doc.setFillColor(240, 240, 240);
-  doc.rect(leftMargin, y - 4, pageWidth - leftMargin * 2, 7, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.text('EARNINGS', leftMargin + 2, y);
-  doc.text('Hours', pageWidth / 2 - 20, y, { align: 'right' });
-  doc.text('Current', pageWidth / 2 + 30, y, { align: 'right' });
+  {
+    // Earnings Section
+    doc.setFillColor(240, 240, 240);
+    doc.rect(leftMargin, y - 4, pageWidth - leftMargin * 2, 7, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.text('EARNINGS', leftMargin + 2, y);
+    doc.text('Hours', pageWidth / 2 - 20, y, { align: 'right' });
+    doc.text('Current', pageWidth / 2 + 30, y, { align: 'right' });
 
-  y += 8;
-  doc.setFont('helvetica', 'normal');
+    y += 8;
+    doc.setFont('helvetica', 'normal');
 
-  const addEarningsLine = (label: string, hours: number | null, amount: number) => {
-    if (amount > 0 || (hours && hours > 0)) {
-      doc.text(label, leftMargin + 2, y);
-      if (hours !== null) {
-        doc.text(hours.toFixed(2), pageWidth / 2 - 20, y, { align: 'right' });
+    const addEarningsLine = (label: string, hours: number | null, amount: number) => {
+      if (amount > 0 || (hours && hours > 0)) {
+        doc.text(label, leftMargin + 2, y);
+        if (hours !== null) {
+          doc.text(hours.toFixed(2), pageWidth / 2 - 20, y, { align: 'right' });
+        }
+        doc.text(formatCurrency(amount), pageWidth / 2 + 30, y, { align: 'right' });
+        y += 5;
       }
-      doc.text(formatCurrency(amount), pageWidth / 2 + 30, y, { align: 'right' });
-      y += 5;
+    };
+
+    addEarningsLine('Regular Earnings', data.regularHours, data.regularEarnings);
+    addEarningsLine('Overtime Earnings', data.overtimeHours, data.overtimeEarnings);
+    addEarningsLine('Vacation Pay', data.vacationHours, data.vacationPay);
+    if (data.sickHours > 0) {
+      addEarningsLine('Sick Pay', data.sickHours, 0);
     }
-  };
+    addEarningsLine('Bonus', null, data.bonus);
+    addEarningsLine('Commission', null, data.commission);
+    addEarningsLine('Other Earnings', null, data.otherEarnings);
 
-  addEarningsLine('Regular Earnings', data.regularHours, data.regularEarnings);
-  addEarningsLine('Overtime Earnings', data.overtimeHours, data.overtimeEarnings);
-  addEarningsLine('Vacation Pay', data.vacationHours, data.vacationPay);
-  if (data.sickHours > 0) {
-    addEarningsLine('Sick Pay', data.sickHours, 0);
-  }
-  addEarningsLine('Bonus', null, data.bonus);
-  addEarningsLine('Commission', null, data.commission);
-  addEarningsLine('Other Earnings', null, data.otherEarnings);
+    // Gross Pay
+    y += 2;
+    doc.setFont('helvetica', 'bold');
+    doc.text('GROSS PAY', leftMargin + 2, y);
+    doc.text(formatCurrency(data.grossPay), pageWidth / 2 + 30, y, { align: 'right' });
 
-  // Gross Pay
-  y += 2;
-  doc.setFont('helvetica', 'bold');
-  doc.text('GROSS PAY', leftMargin + 2, y);
-  doc.text(formatCurrency(data.grossPay), pageWidth / 2 + 30, y, { align: 'right' });
+    // Deductions Section
+    y += 10;
+    doc.setFillColor(240, 240, 240);
+    doc.rect(leftMargin, y - 4, pageWidth - leftMargin * 2, 7, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.text('DEDUCTIONS', leftMargin + 2, y);
+    doc.text('Current', pageWidth / 2 + 30, y, { align: 'right' });
+    doc.text('YTD', pageWidth - leftMargin - 5, y, { align: 'right' });
 
-  // Deductions Section
-  y += 10;
-  doc.setFillColor(240, 240, 240);
-  doc.rect(leftMargin, y - 4, pageWidth - leftMargin * 2, 7, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.text('DEDUCTIONS', leftMargin + 2, y);
-  doc.text('Current', pageWidth / 2 + 30, y, { align: 'right' });
-  doc.text('YTD', pageWidth - leftMargin - 5, y, { align: 'right' });
+    y += 8;
+    doc.setFont('helvetica', 'normal');
 
-  y += 8;
-  doc.setFont('helvetica', 'normal');
+    const addDeductionLine = (label: string, current: number, ytd: number) => {
+      if (current > 0 || ytd > 0) {
+        doc.text(label, leftMargin + 2, y);
+        doc.text(formatCurrency(current), pageWidth / 2 + 30, y, { align: 'right' });
+        doc.text(formatCurrency(ytd), pageWidth - leftMargin - 5, y, { align: 'right' });
+        y += 5;
+      }
+    };
 
-  const addDeductionLine = (label: string, current: number, ytd: number) => {
-    if (current > 0 || ytd > 0) {
-      doc.text(label, leftMargin + 2, y);
-      doc.text(formatCurrency(current), pageWidth / 2 + 30, y, { align: 'right' });
-      doc.text(formatCurrency(ytd), pageWidth - leftMargin - 5, y, { align: 'right' });
-      y += 5;
+    addDeductionLine(labels.pensionLabel, data.cppContribution, data.ytdCpp);
+    addDeductionLine(labels.socialInsuranceLabel, data.eiPremium, data.ytdEi);
+    addDeductionLine(labels.federalTaxLabel, data.federalTax, data.ytdFederalTax);
+    if (labels.provincialTaxLabel) {
+      addDeductionLine(labels.provincialTaxLabel, data.provincialTax, data.ytdProvincialTax);
     }
-  };
+    if (data.otherDeductions > 0) {
+      addDeductionLine('Other Deductions', data.otherDeductions, 0);
+    }
 
-  addDeductionLine(labels.pensionLabel, data.cppContribution, data.ytdCpp);
-  addDeductionLine(labels.socialInsuranceLabel, data.eiPremium, data.ytdEi);
-  addDeductionLine(labels.federalTaxLabel, data.federalTax, data.ytdFederalTax);
-  if (labels.provincialTaxLabel) {
-    addDeductionLine(labels.provincialTaxLabel, data.provincialTax, data.ytdProvincialTax);
+    // Total Deductions
+    y += 2;
+    doc.setFont('helvetica', 'bold');
+    doc.text('TOTAL DEDUCTIONS', leftMargin + 2, y);
+    doc.text(formatCurrency(data.totalDeductions), pageWidth / 2 + 30, y, { align: 'right' });
+
+    // Net Pay Section
+    y += 12;
+    doc.setFillColor(220, 240, 220);
+    doc.rect(leftMargin, y - 4, pageWidth - leftMargin * 2, 10, 'F');
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.text('NET PAY', leftMargin + 2, y + 2);
+    doc.text(formatCurrency(data.netPay), pageWidth - leftMargin - 5, y + 2, { align: 'right' });
+
+    // YTD Summary
+    y += 18;
+    doc.setFontSize(9);
+    doc.setFillColor(240, 240, 240);
+    doc.rect(leftMargin, y - 4, pageWidth - leftMargin * 2, 7, 'F');
+    doc.text('YEAR-TO-DATE SUMMARY', leftMargin + 2, y);
+
+    y += 8;
+    doc.setFont('helvetica', 'normal');
+    doc.text(`YTD Gross Earnings: ${formatCurrency(data.ytdGross)}`, leftMargin + 2, y);
+
+    y += 5;
+    const ytdTotalDeductions = data.ytdCpp + data.ytdEi + data.ytdFederalTax + data.ytdProvincialTax;
+    doc.text(`YTD Total Deductions: ${formatCurrency(ytdTotalDeductions)}`, leftMargin + 2, y);
+
+    y += 5;
+    doc.text(`YTD Net Pay: ${formatCurrency(data.ytdGross - ytdTotalDeductions)}`, leftMargin + 2, y);
   }
-  if (data.otherDeductions > 0) {
-    addDeductionLine('Other Deductions', data.otherDeductions, 0);
-  }
-
-  // Total Deductions
-  y += 2;
-  doc.setFont('helvetica', 'bold');
-  doc.text('TOTAL DEDUCTIONS', leftMargin + 2, y);
-  doc.text(formatCurrency(data.totalDeductions), pageWidth / 2 + 30, y, { align: 'right' });
-
-  // Net Pay Section
-  y += 12;
-  doc.setFillColor(220, 240, 220);
-  doc.rect(leftMargin, y - 4, pageWidth - leftMargin * 2, 10, 'F');
-  doc.setFontSize(11);
-  doc.setFont('helvetica', 'bold');
-  doc.text('NET PAY', leftMargin + 2, y + 2);
-  doc.text(formatCurrency(data.netPay), pageWidth - leftMargin - 5, y + 2, { align: 'right' });
-
-  // YTD Summary
-  y += 18;
-  doc.setFontSize(9);
-  doc.setFillColor(240, 240, 240);
-  doc.rect(leftMargin, y - 4, pageWidth - leftMargin * 2, 7, 'F');
-  doc.text('YEAR-TO-DATE SUMMARY', leftMargin + 2, y);
-
-  y += 8;
-  doc.setFont('helvetica', 'normal');
-  doc.text(`YTD Gross Earnings: ${formatCurrency(data.ytdGross)}`, leftMargin + 2, y);
-
-  y += 5;
-  const ytdTotalDeductions = data.ytdCpp + data.ytdEi + data.ytdFederalTax + data.ytdProvincialTax;
-  doc.text(`YTD Total Deductions: ${formatCurrency(ytdTotalDeductions)}`, leftMargin + 2, y);
-
-  y += 5;
-  doc.text(`YTD Net Pay: ${formatCurrency(data.ytdGross - ytdTotalDeductions)}`, leftMargin + 2, y);
 
   // Footer with branding
   y = doc.internal.pageSize.getHeight() - 30;

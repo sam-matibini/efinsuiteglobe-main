@@ -1,3 +1,6 @@
+import { useQuery } from '@tanstack/react-query';
+import { applyPayslipYtd, fetchPayslipYtd } from '@/lib/payroll/payslipYtd';
+import { resolveCountryCode } from '@/lib/payroll/countryCode';
 import { useState, useEffect, useMemo } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -34,6 +37,11 @@ interface PayRun {
 interface PayStub {
   id: string;
   employee_id: string;
+  bonus?: number | null;
+  commission?: number | null;
+  other_earnings?: number | null;
+  cpp_employer?: number | null;
+  ei_employer?: number | null;
   gross_pay: number;
   total_deductions: number;
   net_pay: number;
@@ -125,7 +133,7 @@ export function ViewPayRunDialog({ open, onOpenChange, payRun }: ViewPayRunDialo
   };
 
   // Get country-based currency formatting
-  const countryCode = (organization as any)?.country || 'CA';
+  const countryCode = resolveCountryCode(organization?.country);
   const localization = useMemo(() => getCountryLocalization(countryCode), [countryCode]);
   const locale = useMemo(() => getLocaleForCountry(countryCode), [countryCode]);
 
@@ -307,7 +315,16 @@ export function ViewPayRunDialog({ open, onOpenChange, payRun }: ViewPayRunDialo
     setActiveTab('paystubs');
   };
 
-  const getPaystubData = (stub: PayStub) => ({
+  // Line-by-line YTD for everyone in this run (same calendar year, up to this period).
+  const { data: ytdByEmployee } = useQuery({
+    queryKey: ['payslip-ytd', payRun?.id, organization?.id],
+    enabled: open && !!payRun?.id && !!organization?.id && payStubs.length > 0,
+    queryFn: () => fetchPayslipYtd(payStubs.map((s) => s.employee_id), organization!.id, payRun!.pay_period_end),
+  });
+
+  const getPaystubData = (stub: PayStub) => applyPayslipYtd(getPaystubBase(stub), ytdByEmployee?.get(stub.employee_id));
+
+  const getPaystubBase = (stub: PayStub) => ({
     id: stub.id,
     employeeName: stub.employee ? `${stub.employee.first_name} ${stub.employee.last_name}` : 'Unknown',
     employeeNumber: stub.employee?.employee_number || 'N/A',
@@ -346,6 +363,11 @@ export function ViewPayRunDialog({ open, onOpenChange, payRun }: ViewPayRunDialo
     ytdEi: stub.ytd_ei || 0,
     ytdFederalTax: stub.ytd_federal_tax || 0,
     ytdProvincialTax: stub.ytd_provincial_tax || 0,
+    bonus: stub.bonus || 0,
+    commission: stub.commission || 0,
+    otherEarnings: stub.other_earnings || 0,
+    employerPension: stub.cpp_employer || 0,
+    employerSocial: stub.ei_employer || 0,
   });
 
   if (!payRun) return null;
@@ -501,6 +523,7 @@ export function ViewPayRunDialog({ open, onOpenChange, payRun }: ViewPayRunDialo
                     companyLogo={organization?.payroll_show_logo === false ? undefined : (organization?.payroll_logo_url || organization?.logo_url)}
                     currencyCode={localization.currency}
                     locale={locale}
+                    countryCode={resolveCountryCode(organization?.country)}
                   />
                 </div>
               ) : payStubs.length > 0 ? (
