@@ -37,6 +37,7 @@ import { toast } from 'sonner';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { downloadPayStubPdf, withPayslipBranding, type PayStubData } from '@/lib/generatePayStubPdf';
 import { resolveCountryCode } from '@/lib/payroll/countryCode';
+import { buildPayRunRegister, type RegisterStub } from '@/lib/payroll/payRunRegister';
 import { applyPayslipYtd, fetchPayslipYtd } from '@/lib/payroll/payslipYtd';
 import type { PayRunStatus } from '@/types/payroll';
 import { useCurrentOrganization } from '@/hooks/useOrganization';
@@ -116,15 +117,17 @@ export default function PayRuns() {
   };
 
 
+  // Nigeria writes dates day-first (1 Nov 2026).
+  const dateLocale = countryCode === 'NG' ? 'en-GB' : 'en-CA';
   const formatDate = (dateStr: string) => {
-    return new Intl.DateTimeFormat('en-CA', {
+    return new Intl.DateTimeFormat(dateLocale, {
       month: 'short',
       day: 'numeric',
     }).format(parseLocalDate(dateStr));
   };
 
   const formatFullDate = (dateStr: string) => {
-    return new Intl.DateTimeFormat('en-CA', {
+    return new Intl.DateTimeFormat(dateLocale, {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -277,48 +280,12 @@ export default function PayRuns() {
         return;
       }
 
-      const data = payStubs.map((stub: any) => ({
-        'Employee Name': stub.employee ? `${stub.employee.first_name} ${stub.employee.last_name}` : 'Unknown',
-        'Employee #': stub.employee?.employee_number || '',
-        'Department': stub.employee?.department || '',
-        'Regular Hours': stub.regular_hours || 0,
-        'Regular Earnings': stub.regular_earnings || 0,
-        'Overtime Hours': stub.overtime_hours || 0,
-        'Overtime Earnings': stub.overtime_earnings || 0,
-        'Vacation Pay': stub.vacation_pay || 0,
-        'Gross Pay': stub.gross_pay,
-        'CPP': stub.cpp_contribution || 0,
-        'EI': stub.ei_premium || 0,
-        'Federal Tax': stub.federal_tax || 0,
-        'Provincial Tax': stub.provincial_tax || 0,
-        'Total Deductions': stub.total_deductions,
-        'Net Pay': stub.net_pay,
-      }));
-
-      // Add totals row
-      data.push({
-        'Employee Name': 'TOTALS',
-        'Employee #': '',
-        'Department': '',
-        'Regular Hours': payStubs.reduce((s: number, p: any) => s + (p.regular_hours || 0), 0),
-        'Regular Earnings': payStubs.reduce((s: number, p: any) => s + (p.regular_earnings || 0), 0),
-        'Overtime Hours': payStubs.reduce((s: number, p: any) => s + (p.overtime_hours || 0), 0),
-        'Overtime Earnings': payStubs.reduce((s: number, p: any) => s + (p.overtime_earnings || 0), 0),
-        'Vacation Pay': payStubs.reduce((s: number, p: any) => s + (p.vacation_pay || 0), 0),
-        'Gross Pay': payRun.total_gross || 0,
-        'CPP': payStubs.reduce((s: number, p: any) => s + (p.cpp_contribution || 0), 0),
-        'EI': payStubs.reduce((s: number, p: any) => s + (p.ei_premium || 0), 0),
-        'Federal Tax': payStubs.reduce((s: number, p: any) => s + (p.federal_tax || 0), 0),
-        'Provincial Tax': payStubs.reduce((s: number, p: any) => s + (p.provincial_tax || 0), 0),
-        'Total Deductions': payRun.total_deductions || 0,
-        'Net Pay': payRun.total_net || 0,
-      });
-
-      const worksheet = XLSX.utils.json_to_sheet(data);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Pay Run');
-
-      const filename = `PayRun_${payRun.pay_period_start}_to_${payRun.pay_period_end}.xlsx`;
+      const { workbook, filename } = buildPayRunRegister(
+        countryCode,
+        payStubs as unknown as RegisterStub[],
+        payRun,
+        (organization as { legal_name?: string | null; name?: string } | null)?.legal_name || organization?.name || '',
+      );
       XLSX.writeFile(workbook, filename);
       toast.success('Exported to Excel');
     } catch (error: any) {

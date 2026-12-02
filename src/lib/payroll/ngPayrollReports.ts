@@ -193,7 +193,7 @@ const fullName = (e?: NgReportEmployee, id?: string) => (e ? `${e.last_name}, ${
  * any line beyond the four standard ones is reported under utility/other. Older stubs use
  * the standard 100/50/30/20 split.
  */
-function stubRegularParts(s: NgReportStub) {
+export function stubRegularParts(s: NgReportStub) {
   const stored = Array.isArray(s.earnings_breakdown) ? (s.earnings_breakdown as Array<{ key?: string; amount?: number; pensionable?: boolean }>) : [];
   if (!stored.length) return splitNigeriaRegular(n(s.regular_earnings));
   const amt = (k: string) => r2(stored.filter((l) => l.key === k).reduce((sum, l) => sum + n(l.amount), 0));

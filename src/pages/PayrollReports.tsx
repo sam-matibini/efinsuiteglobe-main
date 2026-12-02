@@ -29,6 +29,7 @@ import * as XLSX from 'xlsx';
 import { format } from 'date-fns';
 import { parseLocalDate } from '@/lib/utils';
 import { NigeriaPayrollReports } from '@/components/payroll/NigeriaPayrollReports';
+import { formatPdfCurrency } from '@/lib/payroll/pdfCurrency';
 
 interface Report {
   id: string;
@@ -47,6 +48,10 @@ interface PayrollStats {
 
 export default function PayrollReports() {
   const { payrollConfig, countryCode } = usePayrollLocalization();
+  // Nigeria: PAYE is one tax (no federal/provincial split) and salaried staff have no hours.
+  const isNg = countryCode === 'NG';
+  const taxRows = (fed: number, prov: number): [string, number][] =>
+    isNg ? [['PAYE Income Tax', fed + prov]] : [['Federal/National Tax', fed], ['Provincial/State Tax', prov]];
   const { organization } = useCurrentOrganization();
   
   const countryLocalization = useMemo(() => 
@@ -136,6 +141,9 @@ export default function PayrollReports() {
   const [selectedFormat, setSelectedFormat] = useState<'pdf' | 'excel'>('pdf');
 
   // Helper to draw table in PDF
+  // PDF fonts have no ₦ glyph: Nigerian PDFs show "NGN 1,234.00".
+  const pdfMoney = (v: number) => (isNg ? formatPdfCurrency(v, 'NG') : formatCurrency(v));
+
   const drawPdfTable = (
     doc: jsPDF,
     headers: string[],
@@ -183,7 +191,7 @@ export default function PayrollReports() {
       
       xPos = leftMargin + 3;
       row.forEach((cell, i) => {
-        const cellText = typeof cell === 'number' ? formatCurrency(cell) : String(cell);
+        const cellText = typeof cell === 'number' ? pdfMoney(cell) : String(cell);
         doc.text(cellText.substring(0, 30), xPos, y);
         xPos += colWidths[i];
       });
@@ -308,7 +316,7 @@ export default function PayrollReports() {
           doc.text(stat.label + ':', xPos, yPos);
           doc.setTextColor(0, 0, 0);
           doc.setFont('helvetica', 'bold');
-          doc.text(formatCurrency(stat.value), xPos + 60, yPos);
+          doc.text(pdfMoney(stat.value), xPos + 60, yPos);
           doc.setFont('helvetica', 'normal');
         });
         
@@ -372,7 +380,9 @@ export default function PayrollReports() {
           existing.gross += stub.gross_pay || 0;
           existing.deductions += stub.total_deductions || 0;
           existing.net += stub.net_pay || 0;
-          existing.hours += (stub.regular_hours || 0) + (stub.overtime_hours || 0);
+          existing.hours += isNg
+            ? (stub.federal_tax || 0) + (stub.provincial_tax || 0) // Nigeria: PAYE in place of hours
+            : (stub.regular_hours || 0) + (stub.overtime_hours || 0);
           employeeMap.set(name, existing);
         });
         
@@ -385,7 +395,7 @@ export default function PayrollReports() {
           emp.net,
         ]);
         
-        y = drawPdfTable(doc, ['Employee', 'Department', 'Hours', 'Gross', 'Deductions', 'Net'], empRows, y, {
+        y = drawPdfTable(doc, ['Employee', 'Department', isNg ? 'PAYE' : 'Hours', 'Gross', 'Deductions', 'Net'], empRows, y, {
           colWidths: [45, 35, 20, 30, 30, 30]
         });
         
@@ -403,10 +413,10 @@ export default function PayrollReports() {
         doc.setTextColor(255, 255, 255);
         doc.setFont('helvetica', 'bold');
         doc.text('TOTALS', 18, y + 1);
-        doc.text(String(totals.hours), 100, y + 1);
-        doc.text(formatCurrency(totals.gross), 120, y + 1);
-        doc.text(formatCurrency(totals.deductions), 150, y + 1);
-        doc.text(formatCurrency(totals.net), pageWidth - 20, y + 1, { align: 'right' });
+        doc.text(isNg ? pdfMoney(totals.hours) : String(totals.hours), 100, y + 1);
+        doc.text(pdfMoney(totals.gross), 120, y + 1);
+        doc.text(pdfMoney(totals.deductions), 150, y + 1);
+        doc.text(pdfMoney(totals.net), pageWidth - 20, y + 1, { align: 'right' });
         
         // Excel data
         excelData.push({
@@ -414,7 +424,7 @@ export default function PayrollReports() {
           data: Array.from(employeeMap.values()).map(emp => ({
             'Employee': emp.name,
             'Department': emp.department,
-            'Total Hours': emp.hours,
+            [isNg ? 'PAYE' : 'Total Hours']: emp.hours,
             'Gross Pay': emp.gross,
             'Deductions': emp.deductions,
             'Net Pay': emp.net,
@@ -437,8 +447,7 @@ export default function PayrollReports() {
         const deductionRows = [
           [statLabels.pension, totals.cpp],
           [statLabels.socialInsurance, totals.ei],
-          ['Federal/National Tax', totals.fedTax],
-          ['Provincial/State Tax', totals.provTax],
+          ...taxRows(totals.fedTax, totals.provTax),
         ];
         
         y = drawPdfTable(doc, ['Deduction Type', 'Amount'], deductionRows, y, {
@@ -452,7 +461,7 @@ export default function PayrollReports() {
         doc.setTextColor(255, 255, 255);
         doc.setFont('helvetica', 'bold');
         doc.text('TOTAL DEDUCTIONS', 18, y + 1);
-        doc.text(formatCurrency(totals.cpp + totals.ei + totals.fedTax + totals.provTax), pageWidth - 20, y + 1, { align: 'right' });
+        doc.text(pdfMoney(totals.cpp + totals.ei + totals.fedTax + totals.provTax), pageWidth - 20, y + 1, { align: 'right' });
         
         // Excel data
         excelData.push({
@@ -460,8 +469,7 @@ export default function PayrollReports() {
           data: [
             { 'Deduction Type': statLabels.pension, 'Amount': totals.cpp },
             { 'Deduction Type': statLabels.socialInsurance, 'Amount': totals.ei },
-            { 'Deduction Type': 'Federal/National Tax', 'Amount': totals.fedTax },
-            { 'Deduction Type': 'Provincial/State Tax', 'Amount': totals.provTax },
+            ...taxRows(totals.fedTax, totals.provTax).map(([label, amount]) => ({ 'Deduction Type': label, 'Amount': amount })),
             { 'Deduction Type': 'TOTAL', 'Amount': totals.cpp + totals.ei + totals.fedTax + totals.provTax },
           ]
         });
@@ -552,13 +560,12 @@ export default function PayrollReports() {
         const totalProvTax = stubsData.reduce((s, st) => s + (st.provincial_tax || 0), 0);
         
         const genericRows = [
-          ['Tax Year', currentYear],
+          ['Tax Year', String(currentYear)],
           ['Total Employment Income', totalIncome],
           [statLabels.pension, totalCpp],
           [statLabels.socialInsurance, totalEi],
-          ['Federal/National Tax', totalFedTax],
-          ['Provincial/State Tax', totalProvTax],
-          ['Total Employees', new Set(stubsData.map((s: any) => s.employees?.first_name + s.employees?.last_name)).size],
+          ...taxRows(totalFedTax, totalProvTax),
+          ['Total Employees', String(new Set(stubsData.map((s: any) => s.employees?.first_name + s.employees?.last_name)).size)],
         ];
         
         y = drawPdfTable(doc, ['Metric', 'Value'], genericRows, y, {
@@ -573,8 +580,7 @@ export default function PayrollReports() {
             { Metric: 'Total Employment Income', Value: totalIncome },
             { Metric: statLabels.pension, Value: totalCpp },
             { Metric: statLabels.socialInsurance, Value: totalEi },
-            { Metric: 'Federal/National Tax', Value: totalFedTax },
-            { Metric: 'Provincial/State Tax', Value: totalProvTax },
+            ...taxRows(totalFedTax, totalProvTax).map(([Metric, Value]) => ({ Metric, Value })),
           ]
         });
       }
@@ -702,7 +708,7 @@ export default function PayrollReports() {
       case 'BI':
         return { pension: 'Cotisations INSS', socialInsurance: 'Cotisations MFP', tax: 'IPR Retenu' };
       case 'NG':
-        return { pension: 'Pension (employee 8%)', socialInsurance: 'NHF', tax: 'PAYE Withheld' };
+        return { pension: 'Pension – Employee (8%)', socialInsurance: 'National Housing Fund (2.5%)', tax: 'PAYE Income Tax' };
       default:
         return { pension: 'Pension Contributions', socialInsurance: 'Social Insurance', tax: 'Tax Withheld' };
     }

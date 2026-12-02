@@ -29,6 +29,11 @@ import { getDefaultTD1Claims } from '@/lib/payrollCalculator';
 import EditEmployeeDialog from '@/components/employees/EditEmployeeDialog';
 import EmployeePayHistoryDialog from '@/components/employees/EmployeePayHistoryDialog';
 import { useCurrencyFormatter } from '@/hooks/useCurrencyFormatter';
+import { useCurrentOrganization } from '@/hooks/useOrganization';
+import { calculateRentRelief } from '@/data/nigeriaPayrollRules';
+import { companySalaryBasis, employeeSalaryBasis, isNigeria } from '@/lib/payroll/nigeriaPayStub';
+import { effectivePayrollPolicy } from '@/lib/payroll/companyPayrollPolicy';
+import { getCountryLocalization } from '@/data/countryLocalizations';
 
 export default function EmployeeProfile() {
   const { id } = useParams<{ id: string }>();
@@ -54,6 +59,7 @@ export default function EmployeeProfile() {
   });
 
   const { formatWithSymbol, currencySymbol } = useCurrencyFormatter();
+  const { organization } = useCurrentOrganization();
   const formatCurrency = (value: number | null | undefined) => {
     if (!value) return '-';
     return formatWithSymbol(value);
@@ -260,10 +266,12 @@ export default function EmployeeProfile() {
                 <p className="text-sm text-muted-foreground">Pay Method</p>
                 <p className="font-medium">Direct Deposit</p>
               </div>
-              <div>
-                <p className="text-sm text-muted-foreground">Vacation Pay (%)</p>
-                <p className="font-medium">4%</p>
-              </div>
+              {!isNigeria(employee.country || organization?.country) && (
+                <div>
+                  <p className="text-sm text-muted-foreground">Vacation Pay (%)</p>
+                  <p className="font-medium">4%</p>
+                </div>
+              )}
             </div>
           </Card>
         </TabsContent>
@@ -276,10 +284,12 @@ export default function EmployeeProfile() {
                 <p className="text-sm text-muted-foreground">Date of Birth</p>
                 <p className="font-medium">{formatDate(employee.date_of_birth)}</p>
               </div>
-              <div>
-                <p className="text-sm text-muted-foreground">SIN (Last 3 digits)</p>
-                <p className="font-medium">***-***-***</p>
-              </div>
+              {!isNigeria(employee.country || organization?.country) && (
+                <div>
+                  <p className="text-sm text-muted-foreground">SIN (Last 3 digits)</p>
+                  <p className="font-medium">***-***-***</p>
+                </div>
+              )}
               {(employee as any).nin && (
                 <div>
                   <p className="text-sm text-muted-foreground">NIN (National Identification Number)</p>
@@ -287,8 +297,10 @@ export default function EmployeeProfile() {
                 </div>
               )}
               <div>
-                <p className="text-sm text-muted-foreground">Province (Employment)</p>
-                <p className="font-medium">{PROVINCE_NAMES[employee.province] || employee.province}</p>
+                <p className="text-sm text-muted-foreground">{isNigeria(employee.country || organization?.country) ? 'State (Tax Residence)' : 'Province (Employment)'}</p>
+                <p className="font-medium">{isNigeria(employee.country || organization?.country)
+                  ? (getCountryLocalization('NG').jurisdictions?.find((j) => j.code === employee.province)?.name || employee.province)
+                  : (PROVINCE_NAMES[employee.province] || employee.province)}</p>
               </div>
               {(employee as any).mailing_province && (
                 <div>
@@ -313,41 +325,73 @@ export default function EmployeeProfile() {
         <TabsContent value="tax">
           <Card className="p-6">
             <h3 className="text-lg font-semibold mb-4">Tax Information</h3>
-            {(() => {
-              const claims = getDefaultTD1Claims(employee.province);
+            {isNigeria(employee.country || organization?.country) ? (() => {
+              // Nigeria: PAYE (Nigeria Tax Act 2025) and pension details, not Canadian TD1 claims.
+              const sp = ((employee as { statutory_profile?: Record<string, unknown> | null }).statutory_profile ?? {}) as Record<string, unknown>;
+              const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v : '—');
+              const rent = Number(sp.annual_rent) || 0;
+              const basis = employeeSalaryBasis(sp) ?? companySalaryBasis(effectivePayrollPolicy(organization));
+              const state = getCountryLocalization('NG').jurisdictions?.find((j) => j.code === employee.province)?.name || employee.province;
+              const items: [string, string][] = [
+                ['Tax ID (TIN)', str(sp.tax_id)],
+                ['State of Tax Residence (PAYE to State IRS)', state || '—'],
+                ['Pension Fund Administrator', str(sp.pension_fund_administrator)],
+                ['RSA PIN', str(sp.rsa_number)],
+                ['Annual Salary Is', basis === 'basic' ? 'Basic pay' : 'Total regular pay (basic + allowances)'],
+                ['Annual Rent Paid', rent ? formatCurrency(rent) : '—'],
+                ['Rent Relief Allowance (20%, max ₦500,000)', rent ? formatCurrency(calculateRentRelief(rent)) : '—'],
+                ['National Housing Fund', sp.nhf_opt_in === true || sp.nhf_opt_in === 'yes' ? `Opted in${typeof sp.nhf_number === 'string' && sp.nhf_number ? ` · ${sp.nhf_number}` : ''}` : 'Not opted in'],
+                ['Life Assurance Premium (annual)', Number(sp.life_assurance_premium) ? formatCurrency(Number(sp.life_assurance_premium)) : '—'],
+                ['Pension Exempt', employee.cpp_exempt ? 'Yes' : 'No'],
+                ['NHF Exempt', employee.ei_exempt ? 'Yes' : 'No'],
+              ];
               return (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  <div>
-                    <p className="text-sm text-muted-foreground">Federal TD1 Claim</p>
-                    <p className="font-medium">{formatCurrency(claims.federalClaim)}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Provincial TD1 Claim</p>
-                    <p className="font-medium">{formatCurrency(claims.provincialClaim)}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Province of Employment</p>
-                    <p className="font-medium">{PROVINCE_NAMES[employee.province] || employee.province}</p>
-                  </div>
-                  {(() => {
-                    const c = (employee.country || '').toLowerCase();
-                    const isNG = c === 'nigeria' || c === 'ng';
-                    return (
-                      <>
-                        <div>
-                          <p className="text-sm text-muted-foreground">{isNG ? 'Pension Exempt' : 'CPP Exempt'}</p>
-                          <p className="font-medium">{employee.cpp_exempt ? 'Yes' : 'No'}</p>
-                        </div>
-                        <div>
-                          <p className="text-sm text-muted-foreground">{isNG ? 'NHF Exempt' : 'EI Exempt'}</p>
-                          <p className="font-medium">{employee.ei_exempt ? 'Yes' : 'No'}</p>
-                        </div>
-                      </>
-                    );
-                  })()}
+                  {items.map(([label, value]) => (
+                    <div key={label}>
+                      <p className="text-sm text-muted-foreground">{label}</p>
+                      <p className="font-medium">{value}</p>
+                    </div>
+                  ))}
                 </div>
               );
-            })()}
+            })() : (
+              (() => {
+                const claims = getDefaultTD1Claims(employee.province);
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    <div>
+                      <p className="text-sm text-muted-foreground">Federal TD1 Claim</p>
+                      <p className="font-medium">{formatCurrency(claims.federalClaim)}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Provincial TD1 Claim</p>
+                      <p className="font-medium">{formatCurrency(claims.provincialClaim)}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Province of Employment</p>
+                      <p className="font-medium">{PROVINCE_NAMES[employee.province] || employee.province}</p>
+                    </div>
+                    {(() => {
+                      const c = (employee.country || '').toLowerCase();
+                      const isNG = c === 'nigeria' || c === 'ng';
+                      return (
+                        <>
+                          <div>
+                            <p className="text-sm text-muted-foreground">{isNG ? 'Pension Exempt' : 'CPP Exempt'}</p>
+                            <p className="font-medium">{employee.cpp_exempt ? 'Yes' : 'No'}</p>
+                          </div>
+                          <div>
+                            <p className="text-sm text-muted-foreground">{isNG ? 'NHF Exempt' : 'EI Exempt'}</p>
+                            <p className="font-medium">{employee.ei_exempt ? 'Yes' : 'No'}</p>
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+                );
+              })()
+            )}
           </Card>
         </TabsContent>
       </Tabs>

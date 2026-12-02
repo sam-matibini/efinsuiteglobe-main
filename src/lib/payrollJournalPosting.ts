@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { createJournalEntry, JournalEntryLine } from "@/hooks/useJournalEntryCreation";
+import { isNigeria } from "@/lib/payroll/nigeriaPayStub";
 
 interface PayRunTotals {
   totalGross: number;
@@ -107,13 +108,13 @@ export async function findPayrollAccounts(organizationId: string): Promise<Payro
     }),
     employerCppExpense: find({
       codePrefixes: ["6-01-103", "6-01-100-0002"],
-      preferredNames: ["employer cpp", "employer's cpp", "employer contributions"],
+      preferredNames: ["employer cpp", "employer's cpp", "employer contributions", "employer pension", "pension expense"],
       namePatterns: ["cpp/ei expense", "cpp expense"],
       accountTypes: ["expense"],
     }),
     employerEiExpense: find({
       codePrefixes: ["6-01-104", "6-01-100-0002"],
-      preferredNames: ["employer ei", "employer's ei"],
+      preferredNames: ["employer ei", "employer's ei", "nsitf"],
       namePatterns: ["cpp/ei expense", "ei expense", "employer contributions"],
       accountTypes: ["expense"],
     }),
@@ -125,19 +126,19 @@ export async function findPayrollAccounts(organizationId: string): Promise<Payro
     }),
     cppPayable: find({
       codePrefixes: ["2-01-103-0002", "2-01-130-0001"],
-      preferredNames: ["cpp payable", "payroll liabilities - cpp"],
+      preferredNames: ["cpp payable", "payroll liabilities - cpp", "pension payable", "pension contributions payable"],
       namePatterns: ["cpp payable", "cpp liabilities"],
       accountTypes: ["liability"],
     }),
     eiPayable: find({
       codePrefixes: ["2-01-103-0003", "2-01-130-0002"],
-      preferredNames: ["ei payable", "payroll liabilities - ei"],
+      preferredNames: ["ei payable", "payroll liabilities - ei", "nhf payable", "national housing fund payable", "nsitf payable"],
       namePatterns: ["ei payable", "ei liabilities"],
       accountTypes: ["liability"],
     }),
     incomeTaxPayable: find({
       codePrefixes: ["2-01-103-0004", "2-01-130-0003"],
-      preferredNames: ["employee income tax payable", "payroll liabilities - income tax"],
+      preferredNames: ["employee income tax payable", "payroll liabilities - income tax", "paye payable", "paye liabilities"],
       namePatterns: ["income tax payable", "tax payable"],
       accountTypes: ["liability"],
     }),
@@ -288,6 +289,25 @@ export async function postPayrollJournalEntries(
     return { accrualEntryId: existingRun.journal_entry_id };
   }
 
+  // Nigeria: memos in Nigerian terms (pension, NHF, NSITF, PAYE), not CPP/EI.
+  const { data: orgRow } = await supabase.from("organizations").select("country").eq("id", organizationId).maybeSingle();
+  const ng = isNigeria((orgRow as { country?: unknown } | null)?.country);
+  const memo = ng
+    ? {
+        employerPension: "Employer pension contribution (10%)",
+        employerSocial: "NSITF contribution (1%)",
+        pensionPayable: "Pension payable to PFAs (8% employee + 10% employer)",
+        socialPayable: "NHF (2.5%) and NSITF (1%) payable",
+        tax: "PAYE withheld, payable to State IRS",
+      }
+    : {
+        employerPension: "Employer CPP contribution",
+        employerSocial: "Employer EI contribution",
+        pensionPayable: "CPP deductions payable",
+        socialPayable: "EI deductions payable",
+        tax: "Employee income tax withheld",
+      };
+
   // Check for existing JE with same reference to avoid unique constraint violation
   const accrualRef = `PAY-${payRunReference}`;
   const { data: existingJE } = await supabase
@@ -340,7 +360,7 @@ export async function postPayrollJournalEntries(
       account_id: accounts.employerCppExpense.id,
       debit: totals.totalEmployerCpp,
       credit: 0,
-      memo: "Employer CPP contribution",
+      memo: memo.employerPension,
       ...baseDimensions,
     });
   }
@@ -351,7 +371,7 @@ export async function postPayrollJournalEntries(
       account_id: accounts.employerEiExpense.id,
       debit: totals.totalEmployerEi,
       credit: 0,
-      memo: "Employer EI contribution",
+      memo: memo.employerSocial,
       ...baseDimensions,
     });
   }
@@ -363,7 +383,7 @@ export async function postPayrollJournalEntries(
       account_id: accounts.cppPayable.id,
       debit: 0,
       credit: totalCppPayable,
-      memo: "CPP deductions payable",
+      memo: memo.pensionPayable,
       ...baseDimensions,
     });
   }
@@ -375,7 +395,7 @@ export async function postPayrollJournalEntries(
       account_id: accounts.eiPayable.id,
       debit: 0,
       credit: totalEiPayable,
-      memo: "EI deductions payable",
+      memo: memo.socialPayable,
       ...baseDimensions,
     });
   }
@@ -387,7 +407,7 @@ export async function postPayrollJournalEntries(
       account_id: accounts.incomeTaxPayable.id,
       debit: 0,
       credit: totalIncomeTax,
-      memo: "Employee income tax withheld",
+      memo: memo.tax,
       ...baseDimensions,
     });
   }
