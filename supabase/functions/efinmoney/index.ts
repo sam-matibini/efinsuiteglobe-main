@@ -76,16 +76,29 @@ Deno.serve(async (req: Request) => {
     const action = String(body.action ?? "");
 
     // Connecting / disconnecting the wallet is for the org's owner or admin;
-    // any member may view status, balances and accounts.
+    // any member may view status, balances and accounts. Platform admins
+    // (global `admin` role) can open any org, so they pass both checks too.
+    let platformAdmin: boolean | null = null;
+    const isPlatformAdmin = async () => {
+      if (platformAdmin !== null) return platformAdmin;
+      const { data } = await service.rpc("has_role", { _user_id: caller.id, _role: "admin" });
+      platformAdmin = data === true;
+      return platformAdmin;
+    };
+
     const assertOrgAccess = async (orgId: unknown, requireAdmin = false) => {
       if (!orgId || typeof orgId !== "string") throw new HttpError(400, "organization_id required");
       const { data: allowed, error } = requireAdmin
         ? await service.rpc("is_org_admin_or_owner", { p_org_id: orgId, p_user_id: caller.id })
         : await service.rpc("is_org_member", { _user_id: caller.id, _org_id: orgId });
-      if (error || !allowed) {
-        throw new HttpError(403, requireAdmin ? "Only organization owners or admins can do this" : "forbidden");
-      }
-      return orgId;
+      if (error) console.error("efinmoney access check failed:", error.message);
+      if (allowed === true || await isPlatformAdmin()) return orgId;
+      throw new HttpError(
+        403,
+        requireAdmin
+          ? "Only organization owners, admins, or platform admins can do this"
+          : "forbidden",
+      );
     };
 
     const markDisconnected = (orgId: string) =>

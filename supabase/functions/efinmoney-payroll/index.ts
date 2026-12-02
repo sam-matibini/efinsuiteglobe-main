@@ -63,11 +63,23 @@ Deno.serve(async (req: Request) => {
     const orgId = String(body.organization_id ?? "");
     if (!orgId) throw new HttpError(400, "organization_id required");
 
-    const { data: allowed, error: memberErr } = await service.rpc("is_org_member", {
-      _user_id: caller.id,
-      _org_id: orgId,
-    });
-    if (memberErr || !allowed) throw new HttpError(403, "forbidden");
+    // Org members can read payroll settings and sync batches. Platform admins
+    // (global `admin` role) can open any org, same as the eFinMoney connect flow.
+    const assertOrgAccess = async () => {
+      const { data: allowed, error: memberErr } = await service.rpc("is_org_member", {
+        _user_id: caller.id,
+        _org_id: orgId,
+      });
+      if (memberErr) console.error("efinmoney-payroll access check failed:", memberErr.message);
+      if (allowed === true) return;
+
+      const { data: platformAdmin } = await service.rpc("has_role", {
+        _user_id: caller.id,
+        _role: "admin",
+      });
+      if (platformAdmin !== true) throw new HttpError(403, "forbidden");
+    };
+    await assertOrgAccess();
 
     const loadToken = async (): Promise<string> => {
       const { data: link } = await service

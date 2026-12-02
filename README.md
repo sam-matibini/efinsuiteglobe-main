@@ -90,7 +90,7 @@ CRA does not publish a public transmit or Client Data Enquiry URL. An EFILE numb
 
 ## eFinMoney payments
 
-eFinMoney works the same way here as in eFinAuto. Each organization connects its own eFinMoney account in **Settings → Payments → eFinMoney**. Only an owner or admin can connect or disconnect it. After that, every Pay Now link (`/pay/:id`, which invoices already use) shows **Pay with eFinMoney** when the link currency is CAD, USD, NGN, GHS, KES or ZMW. The customer pays on eFinMoney's hosted page by card, Interac or bank transfer, depending on currency. The money goes to the organization's own eFinMoney wallet, so efinsuite never holds tenant funds.
+eFinMoney works the same way here as in eFinAuto. Each organization connects its own eFinMoney account in **Settings → Payments → eFinMoney**. Only an owner, admin, or platform admin can connect or disconnect it. After that, every Pay Now link (`/pay/:id`, which invoices already use) shows **Pay with eFinMoney** when the link currency is CAD, USD, NGN, GHS, KES or ZMW. The customer pays on eFinMoney's hosted page by card, Interac or bank transfer, depending on currency. The money goes to the organization's own eFinMoney wallet, so efinsuite never holds tenant funds.
 
 The `efinmoney-webhook` function records each payment. It marks the payment link paid, inserts a `customer_payments` row, updates the invoice balance and status, and posts Dr Cash / Cr A/R. Repeated deliveries are idempotent. The settings card also shows the connected account's wallet balances and virtual accounts.
 

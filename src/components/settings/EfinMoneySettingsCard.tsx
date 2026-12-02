@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { supabase } from '@/integrations/supabase/client';
 import { useCurrentOrganization, useMyOrganizationMemberships } from '@/hooks/useOrganization';
+import { useAuth } from '@/hooks/useAuth';
 import {
   efinMoneyApi, EFINMONEY_CURRENCIES, type EfinMoneyAccount, type EfinMoneyBalance,
 } from '@/lib/efinmoney';
@@ -48,14 +49,16 @@ function accountBalance(acc: EfinMoneyAccount) {
 export function EfinMoneySettingsCard() {
   const { organization } = useCurrentOrganization();
   const { data: memberships } = useMyOrganizationMemberships();
+  const { isAdmin: isPlatformAdmin } = useAuth();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [connecting, setConnecting] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
 
   const orgId = organization?.id;
-  const role = memberships?.find((m) => m.organization_id === orgId)?.role;
-  const isAdmin = !!role && ADMIN_ROLES.includes(role);
+  const orgRole = memberships?.find((m) => m.organization_id === orgId)?.role;
+  const isOrgAdmin = !!orgRole && ADMIN_ROLES.includes(orgRole);
+  const isAdmin = isOrgAdmin || isPlatformAdmin;
 
   const statusQuery = useQuery({
     queryKey: ['efinmoney', 'status', orgId],
