@@ -1,5 +1,6 @@
 import { companyPayStructure, employeePayStructure, resolvePayStructure, splitByStructure, STANDARD_NG_STRUCTURE, structureLineLabel, structureMultiple, type EmployeePayStructure } from '@/lib/payroll/payStructure';
 import { NigeriaPayStructureEditor } from './NigeriaPayStructureEditor';
+import { companySalaryBasis } from '@/lib/payroll/nigeriaPayStub';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -191,7 +192,7 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
       {
         const sp = ((employee as { statutory_profile?: unknown }).statutory_profile ?? {}) as Record<string, unknown>;
         setNgTax({
-          salary_basis: sp.salary_basis === 'basic' ? 'basic' : 'package',
+          salary_basis: sp.salary_basis === 'basic' || sp.salary_basis === 'package' ? sp.salary_basis : companySalaryBasis(payrollPolicy),
           annual_rent: sp.annual_rent != null ? String(sp.annual_rent) : '',
           nhf_opt_in: sp.nhf_opt_in === true || sp.nhf_opt_in === 'true' || sp.nhf_opt_in === 'yes',
           nhf_number: typeof sp.nhf_number === 'string' ? sp.nhf_number : '',
@@ -717,11 +718,20 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
                 <Input type="number" step="0.01" value={formData.hourly_rate} onChange={e => setFormData({ ...formData, hourly_rate: e.target.value })} placeholder="0.00" />
               </div>
               <div className="space-y-2">
-                <Label>Annual Salary ({countryCode === 'NG' ? '₦' : '$'})</Label>
+                <Label>
+                  {countryCode === 'NG'
+                    ? (ngTax.salary_basis === 'basic' ? 'Annual Basic Salary (₦)' : 'Annual Salary – total regular pay (₦)')
+                    : 'Annual Salary ($)'}
+                </Label>
                 <Input type="number" step="0.01" value={formData.annual_salary} onChange={e => setFormData({ ...formData, annual_salary: e.target.value })} placeholder="0.00" />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">Set either hourly rate or annual salary (or both if applicable).</p>
+            <p className="text-xs text-muted-foreground">
+              Set either hourly rate or annual salary (or both if applicable).
+              {countryCode === 'NG' && (ngTax.salary_basis === 'basic'
+                ? ' The annual salary is basic pay; allowances are added on top per the salary structure.'
+                : ' The annual salary is basic plus all allowances. Change this under PAYE & Reliefs → Pay structure.')}
+            </p>
 
             {countryCode === 'NG' ? (
               <NigeriaPayStructureEditor

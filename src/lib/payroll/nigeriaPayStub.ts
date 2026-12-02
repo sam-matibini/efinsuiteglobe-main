@@ -68,11 +68,23 @@ const bool = (v: unknown): boolean | undefined => {
   return undefined;
 };
 
-/** Reads the Nigerian payroll inputs from an employee's statutory_profile JSON. Unknown keys are ignored. */
-export function nigeriaProfileFromStatutory(profile: unknown): NigeriaPayProfile {
+/**
+ * Company default for how annual_salary is read (organizations.payroll_policy.salary_basis).
+ * Earthweb records annual BASIC pay, so its default is "basic"; others default to "package".
+ */
+export function companySalaryBasis(payrollPolicy: unknown): NigeriaSalaryBasis {
+  const p = (payrollPolicy && typeof payrollPolicy === 'object' ? payrollPolicy : {}) as Record<string, unknown>;
+  return p.salary_basis === 'basic' ? 'basic' : 'package';
+}
+
+/**
+ * Reads the Nigerian payroll inputs from an employee's statutory_profile JSON. Unknown keys
+ * are ignored. An employee's own salary_basis wins; otherwise the company default applies.
+ */
+export function nigeriaProfileFromStatutory(profile: unknown, payrollPolicy?: unknown): NigeriaPayProfile {
   const p = (profile && typeof profile === 'object' ? profile : {}) as Record<string, unknown>;
   return {
-    salaryBasis: p.salary_basis === 'basic' ? 'basic' : 'package',
+    salaryBasis: p.salary_basis === 'basic' || p.salary_basis === 'package' ? p.salary_basis : companySalaryBasis(payrollPolicy),
     annualRent: num(p.annual_rent),
     lifeAssurancePremium: num(p.life_assurance_premium),
     nhfOptIn: bool(p.nhf_opt_in) ?? (typeof p.nhf_number === 'string' && p.nhf_number.trim() !== '' ? true : undefined),

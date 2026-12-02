@@ -186,7 +186,10 @@ export function usePayrollProcessing() {
 
         // Calculate pay stub
         const ngProfile = isNg
-          ? nigeriaProfileFromStatutory((employee as { statutory_profile?: unknown }).statutory_profile)
+          ? nigeriaProfileFromStatutory(
+            (employee as { statutory_profile?: unknown }).statutory_profile,
+            (organization as { payroll_policy?: unknown } | null)?.payroll_policy,
+          )
           : null;
         const advancePlan = planAdvancesForRun(advanceStatusList, employee.id, payRun.pay_period_end);
         if (ngProfile) {

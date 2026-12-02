@@ -65,7 +65,7 @@ export function nigeriaEntryAmounts(
   payrollPolicy?: unknown,
 ) {
   const periods = getPayPeriodsPerYear((employee.pay_frequency || 'monthly') as PayFrequency);
-  const profile = nigeriaProfileFromStatutory(employee.statutory_profile);
+  const profile = nigeriaProfileFromStatutory(employee.statutory_profile, payrollPolicy);
   const resolved = resolvePayStructure(employee.compensation_structure, payrollPolicy);
   const regular = employee.annual_salary
     ? (profile.salaryBasis === 'basic'
