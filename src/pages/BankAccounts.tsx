@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, RefreshCw, ArrowUpRight, ArrowDownLeft, MoreHorizontal, Building2, Sparkles, BookOpen, AlertTriangle, Globe, ArrowRightLeft } from 'lucide-react';
+import { Plus, RefreshCw, ArrowUpRight, ArrowDownLeft, MoreHorizontal, Building2, Sparkles, BookOpen, AlertTriangle, Globe, ArrowRightLeft, Wallet, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -29,15 +29,88 @@ import { useLocalizedCurrency } from '@/hooks/useLocalizedCurrency';
 import { useIsReadOnly } from '@/hooks/useIsReadOnly';
 import { usePlaidSync } from '@/hooks/usePlaidSync';
 import { useConfirmDelete } from '@/hooks/useConfirmDelete';
+import { useEfinMoneyConnect } from '@/hooks/useEfinMoneyConnect';
+import { useQuery } from '@tanstack/react-query';
+import {
+  efinMoneyApi, type EfinMoneyAccount, type EfinMoneyBalance,
+} from '@/lib/efinmoney';
 
 import { orgCurrency } from '@/lib/orgCurrency';
+
+interface ParsedEfinRates {
+  /** Base currency the payload quotes against (eFinMoney currently answers in USD). */
+  base: string | null;
+  /** Units of each currency per 1 unit of `base`. */
+  rates: Record<string, number>;
+}
+
+/**
+ * Normalizes an eFinMoney `/v1/rates` payload. The live endpoint answers with
+ * `{ base: "USD", rates: [{ from, to, rate }] }` and ignores the requested
+ * base, so pairs are re-keyed against the payload's own base. Flat maps such
+ * as `{ NGN: 1423 }` are still accepted.
+ */
+function parseEfinRates(payload: unknown): ParsedEfinRates {
+  const rates: Record<string, number> = {};
+  let base: string | null = null;
+  const isCode = (v: string) => /^[A-Z]{3}$/.test(v);
+
+  const quote = (from: string, to: string, rate: number) => {
+    if (!isCode(to) || !Number.isFinite(rate) || rate <= 0) return;
+    if (!from) {
+      // No `from` on the record: assume it is already relative to the page base.
+      rates[to] = rate;
+      return;
+    }
+    if (!base) base = from;
+    if (from === base) rates[to] = rate;
+    else if (to === base) rates[from] = 1 / rate;
+  };
+
+  const addFlatMap = (node: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(node)) {
+      const code = key.toUpperCase();
+      const n = Number(value);
+      if (isCode(code) && Number.isFinite(n) && n > 0) rates[code] = n;
+    }
+  };
+
+  const visit = (node: unknown, depth: number) => {
+    if (!node || typeof node !== 'object' || depth > 3) return;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        quote(
+          String(rec.from ?? rec.base ?? '').toUpperCase(),
+          String(rec.to ?? rec.currency ?? rec.code ?? '').toUpperCase(),
+          Number(rec.rate ?? rec.mid_rate ?? rec.value),
+        );
+      }
+      return;
+    }
+    const rec = node as Record<string, unknown>;
+    if (!base && typeof rec.base === 'string' && isCode(rec.base.toUpperCase())) {
+      base = rec.base.toUpperCase();
+    }
+    if (rec.rates && typeof rec.rates === 'object') visit(rec.rates, depth + 1);
+    else if (rec.data && typeof rec.data === 'object') visit(rec.data, depth + 1);
+    else addFlatMap(rec);
+  };
+
+  visit(payload, 0);
+  if (base) rates[base] = 1;
+  return { base, rates };
+}
+
 export default function BankAccounts() {
   const confirmDelete = useConfirmDelete();
   const { organization, isLoading: orgLoading } = useCurrentOrganization();
-  const { accounts, isLoading, totalBalance, createAccount, updateAccount, deleteAccount } = useBankAccounts();
+  const { accounts, isLoading, createAccount, updateAccount, deleteAccount } = useBankAccounts();
   const isReadOnly = useIsReadOnly();
   const { data: glAccounts = [] } = useAccounts(organization?.id);
   const { syncOne, syncAll, isSyncing, syncingAccountId } = usePlaidSync();
+  const { connect: connectEfinMoney, isConnecting: isConnectingEfinMoney } = useEfinMoneyConnect();
   const navigate = useNavigate();
   
   // Localization
@@ -108,6 +181,73 @@ export default function BankAccounts() {
   const formatDate = (date?: string | null) => {
     if (!date) return 'Never';
     return formatLocalizedDate(date, 'medium');
+  };
+
+  // --- Combined balances: bank accounts + eFinMoney wallets & virtual accounts ---
+  // All conversions use eFinMoney's own rates.
+  const orgId = organization?.id;
+
+  const efinStatusQuery = useQuery({
+    queryKey: ['efinmoney', 'status', orgId],
+    queryFn: () => efinMoneyApi.status(orgId!),
+    enabled: !!orgId,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const efinConnected = efinStatusQuery.data?.status === 'connected';
+
+  // Same query keys as VirtualAccountsList, so react-query shares one request.
+  const efinWalletsQuery = useQuery({
+    queryKey: ['efinmoney', 'balances', orgId],
+    queryFn: () => efinMoneyApi.balances(orgId!),
+    enabled: !!orgId && efinConnected,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const efinVirtualAccountsQuery = useQuery({
+    queryKey: ['efinmoney', 'accounts', orgId],
+    queryFn: () => efinMoneyApi.accounts(orgId!),
+    enabled: !!orgId && efinConnected,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const efinRatesQuery = useQuery({
+    queryKey: ['efinmoney', 'rates', orgId, currencyCode],
+    queryFn: () => efinMoneyApi.rates(orgId!, currencyCode),
+    // Rates are readable without a linked account, so don't gate on `efinConnected`.
+    enabled: !!orgId,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+  const efinWallets: EfinMoneyBalance[] = Array.isArray(efinWalletsQuery.data) ? efinWalletsQuery.data : [];
+  const efinVirtualAccounts: EfinMoneyAccount[] = Array.isArray(efinVirtualAccountsQuery.data)
+    ? efinVirtualAccountsQuery.data
+    : [];
+
+  const efinRates = parseEfinRates(efinRatesQuery.data);
+
+  /** Multiplier that converts an amount in `currency` into the page currency using eFinMoney rates. */
+  const fxMultiplier = (currency?: string | null): number | null => {
+    const code = (currency || currencyCode).toUpperCase();
+    if (code === currencyCode) return 1;
+    const target = efinRates.rates[code];
+    if (!Number.isFinite(target) || target <= 0) return null;
+    // eFinMoney quotes against its own base (USD today), so pivot through it:
+    // both rates are "units per 1 base", which makes the cross-rate page/target.
+    const pageRate = efinRates.rates[currencyCode];
+    if (efinRates.base && Number.isFinite(pageRate) && pageRate > 0) {
+      return pageRate / target;
+    }
+    return 1 / target;
+  };
+
+  const walletAmount = (balance: EfinMoneyBalance['balance']) => Number(balance ?? 0) || 0;
+
+  const virtualAccountAmount = (account: EfinMoneyAccount) => {
+    const balance = account.balance;
+    if (balance === null || balance === undefined) return 0;
+    return typeof balance === 'object' ? Number(balance.amount ?? 0) : Number(balance);
   };
 
   const handleAddBankAccount = async (input: CreateBankAccountInput) => {
@@ -259,6 +399,24 @@ export default function BankAccounts() {
 
   const unreconciled = accounts.filter(a => !a.last_reconciled_at).length;
 
+  // Combined total across every account and wallet, converted to the page currency.
+  const unbalancedCurrencies = new Set<string>();
+  let combinedBalance = 0;
+  const addToCombined = (amount: number, currency?: string | null) => {
+    if (!Number.isFinite(amount) || amount === 0) return;
+    const multiplier = fxMultiplier(currency);
+    if (multiplier === null) {
+      // Don't report missing rates while the rates request is still in flight.
+      if (!efinRatesQuery.isLoading) unbalancedCurrencies.add((currency || 'unknown').toUpperCase());
+      return;
+    }
+    combinedBalance += amount * multiplier;
+  };
+  accounts.forEach(a => addToCombined(Number(a.current_balance) || 0, a.currency));
+  efinVirtualAccounts.forEach(a => addToCombined(virtualAccountAmount(a), a.currency));
+  efinWallets.forEach(w => addToCombined(walletAmount(w.balance), w.currency));
+  const missingRateCurrencies = [...unbalancedCurrencies];
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -294,9 +452,22 @@ export default function BankAccounts() {
                   <DropdownMenuItem onClick={() => setIsAddBankOpen(true)}>
                     Add Bank Account
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => setIsAddVirtualOpen(true)}>
+                  {!efinConnected && !efinStatusQuery.isLoading && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onClick={connectEfinMoney} disabled={isConnectingEfinMoney}>
+                        {isConnectingEfinMoney ? (
+                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        ) : (
+                          <Wallet className="w-4 h-4 mr-2" />
+                        )}
+                        Connect eFinMoney
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                  {/* <DropdownMenuItem onClick={() => setIsAddVirtualOpen(true)}>
                     Create Virtual Account
-                  </DropdownMenuItem>
+                  </DropdownMenuItem> */}
                 </DropdownMenuContent>
               </DropdownMenu>
             </>
@@ -307,8 +478,18 @@ export default function BankAccounts() {
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card className="p-4">
-          <p className="text-sm text-muted-foreground mb-1">Total Balance (CAD)</p>
-          <p className="text-2xl font-bold text-foreground">{formatCurrency(totalBalance)}</p>
+          <p className="text-sm text-muted-foreground mb-1">Total Balance ({currencyCode})</p>
+          <p className="text-2xl font-bold text-foreground">{formatCurrency(combinedBalance)}</p>
+          <p className="text-xs text-muted-foreground mt-1">
+            Bank accounts
+            {(efinWallets.length > 0 || efinVirtualAccounts.length > 0) &&
+              ` · eFinMoney wallets (${efinWallets.length}) and virtual accounts (${efinVirtualAccounts.length})`}
+          </p>
+          {missingRateCurrencies.length > 0 && (
+            <p className="text-xs text-warning mt-1">
+              No eFinMoney rate for {missingRateCurrencies.join(', ')} — excluded
+            </p>
+          )}
         </Card>
         <Card className="p-4">
           <p className="text-sm text-muted-foreground mb-1">Accounts</p>
@@ -574,7 +755,7 @@ export default function BankAccounts() {
         isPending={createAccount.isPending}
       />
 
-      <CreateVirtualAccountDialog open={isAddVirtualOpen} onOpenChange={setIsAddVirtualOpen} />
+      {/* <CreateVirtualAccountDialog open={isAddVirtualOpen} onOpenChange={setIsAddVirtualOpen} /> */}
 
       {/* Virtual Accounts list */}
       <div className="pt-4">
