@@ -34,7 +34,9 @@ import { ViewPayRunDialog } from '@/components/payroll/ViewPayRunDialog';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { downloadPayStubPdf, type PayStubData } from '@/lib/generatePayStubPdf';
+import { downloadPayStubPdf, withPayslipBranding, type PayStubData } from '@/lib/generatePayStubPdf';
+import { resolveCountryCode } from '@/lib/payroll/countryCode';
+import { applyPayslipYtd, fetchPayslipYtd } from '@/lib/payroll/payslipYtd';
 import type { PayRunStatus } from '@/types/payroll';
 import { useCurrentOrganization } from '@/hooks/useOrganization';
 import { getCountryLocalization, getLocaleForCountry } from '@/data/countryLocalizations';
@@ -99,7 +101,7 @@ export default function PayRuns() {
   });
 
   // Get country-based currency formatting
-  const countryCode = (organization as any)?.country?.code || 'CA';
+  const countryCode = resolveCountryCode(organization?.country);
   const localization = useMemo(() => getCountryLocalization(countryCode), [countryCode]);
   const locale = useMemo(() => getLocaleForCountry(countryCode), [countryCode]);
 
@@ -342,6 +344,13 @@ export default function PayRuns() {
 
       const org = organization as any;
 
+      // Line-by-line year-to-date figures for every employee in this run.
+      const ytdByEmployee = await fetchPayslipYtd(
+        payStubs.map((st: any) => st.employee_id),
+        organization?.id || '',
+        payRun.pay_period_end,
+      );
+
       // Generate PDF for each employee
       for (const stub of payStubs) {
         const employee = stub.employee as any;
@@ -384,6 +393,8 @@ export default function PayRuns() {
           ytdEi: stub.ytd_ei || 0,
           ytdFederalTax: stub.ytd_federal_tax || 0,
           ytdProvincialTax: stub.ytd_provincial_tax || 0,
+          employerPension: stub.cpp_employer || 0,
+          employerSocial: stub.ei_employer || 0,
           companyName: org?.legal_name || org?.name || undefined,
           companyAddressLine1: (stub as any).employer_mailing_address_line1 || org?.address_line1 || undefined,
           companyAddressLine2: (stub as any).employer_mailing_address_line2 || org?.address_line2 || undefined,
@@ -393,7 +404,7 @@ export default function PayRuns() {
           companyCountry: (stub as any).employer_mailing_country || (typeof org?.country === 'string' ? org.country : org?.country?.name) || undefined,
         };
 
-        downloadPayStubPdf(stubData);
+        downloadPayStubPdf(await withPayslipBranding(applyPayslipYtd(stubData, ytdByEmployee.get(stub.employee_id)), organization));
       }
 
       toast.success(`Downloaded ${payStubs.length} pay stub(s)`);

@@ -23,6 +23,8 @@ export interface TimesheetEntry {
   bonus: number;
   commission: number;
   otherEarnings: number;
+  /** Overtime as an amount (Nigeria: % of basic or fixed, resolved by the pay-run screen). */
+  overtimeAmount?: number;
 }
 
 export function usePayrollProcessing() {
@@ -68,7 +70,7 @@ export function usePayrollProcessing() {
       // Nigerian organisations use Nigerian rules (NTA 2025 PAYE, PRA 2014 pension, NHF, NSITF),
       // not the Canadian CPP/EI/T4032 calculator.
       const isNg = isNigeria(organization?.country);
-      const ngLedgerInputs = new Map<string, { pensionEmployee: number; nhfEmployee: number; periods: number }>();
+      const ngLedgerInputs = new Map<string, { pensionEmployee: number; nhfEmployee: number; periods: number; paye: number; annualRent?: number }>();
 
       for (const timesheet of timesheets) {
         const employee = freshEmployees.find(e => e.id === timesheet.employeeId);
@@ -128,6 +130,7 @@ export function usePayrollProcessing() {
           bonus: timesheet.bonus,
           commission: timesheet.commission,
           otherEarnings: timesheet.otherEarnings,
+          overtimeAmount: timesheet.overtimeAmount,
           td1FederalClaim: federalClaim,
           td1ProvincialClaim: provincialClaim,
           additionalTaxDeduction: additionalTax,
@@ -141,14 +144,19 @@ export function usePayrollProcessing() {
         };
 
         // Calculate pay stub
-        const calculation = isNg
-          ? calculateNigeriaPayStub(payInfo, nigeriaProfileFromStatutory((employee as { statutory_profile?: unknown }).statutory_profile), payRun.pay_period_end)
+        const ngProfile = isNg
+          ? nigeriaProfileFromStatutory((employee as { statutory_profile?: unknown }).statutory_profile)
+          : null;
+        const calculation = ngProfile
+          ? calculateNigeriaPayStub(payInfo, ngProfile, payRun.pay_period_end)
           : calculatePayStub(payInfo);
-        if (isNg) {
+        if (ngProfile) {
           ngLedgerInputs.set(employee.id, {
             pensionEmployee: calculation.cppContribution,
             nhfEmployee: calculation.eiPremium,
             periods: getPayPeriodsPerYear(employee.pay_frequency),
+            paye: calculation.federalTax,
+            annualRent: ngProfile.annualRent,
           });
         }
         calculatedStubs.push(calculation);
@@ -238,6 +246,8 @@ export function usePayrollProcessing() {
                 pension_employee: ng?.pensionEmployee ?? 0,
                 nhf_employee: ng?.nhfEmployee ?? 0,
                 pension_base: ng ? ng.pensionEmployee / NG_PENSION_EMPLOYEE_RATE : Number(s.gross_pay) || 0,
+                annual_rent: ng?.annualRent,
+                paye_amount: ng?.paye,
               };
             }),
           });

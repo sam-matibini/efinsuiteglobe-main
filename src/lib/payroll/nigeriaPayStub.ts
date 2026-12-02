@@ -1,18 +1,24 @@
 // Nigerian pay slip calculation for pay runs.
 //
+// Pay structure (see nigeriaEarnings.ts): regular pay = basic + housing (50% of basic)
+// + transport (30%) + utility/other (20%). Incentive, overtime and bonus are ad hoc,
+// entered as a % of basic or a fixed amount.
+//
 // Law applied (pay periods from 1 Jan 2026):
 //   PAYE     Nigeria Tax Act 2025: bands 0–25% on annual chargeable income;
-//            reliefs: pension, NHF, NHIS, life assurance and rent relief
+//            reliefs: pension, NHF, life assurance and rent relief
 //            (20% of annual rent, max ₦500,000). CRA abolished. Pre-2026 periods use PITA.
+//            Regular pay is annualised; ad hoc pay is taxed at the marginal rate.
 //   Pension  Pension Reform Act 2014: employee 8% + employer 10% (minimums) of
-//            basic + housing + transport.
+//            basic + housing + transport. Utility and ad hoc pay are not pensionable.
 //   NHF      National Housing Fund Act (as amended by the Business Facilitation Act 2022):
 //            2.5% of basic, voluntary for private-sector employees (opt-in).
 //   NSITF    Employees' Compensation Act 2010: employer-only 1% of total monthly payroll.
 //
 // The result reuses the generic pay-stub columns so remittances, slips and journals keep
 // working:  cppContribution = pension (employee), cppEmployer = pension (employer),
-//           eiPremium = NHF (employee), eiEmployer = NSITF (employer), federalTax = PAYE.
+//           eiPremium = NHF (employee), eiEmployer = NSITF (employer), federalTax = PAYE,
+//           commission = incentive.
 import { calculateNigeriaAnnualPaye } from '@/data/nigeriaPayrollRules';
 import {
   calculateEarnings,
@@ -20,16 +26,21 @@ import {
   type EmployeePayInfo,
   type PayStubCalculation,
 } from '@/lib/payrollCalculator';
+import {
+  periodRegularPay,
+  splitNigeriaRegular,
+  type NigeriaSalaryBasis,
+} from '@/lib/payroll/nigeriaEarnings';
 
 export const NG_PENSION_EMPLOYEE_RATE = 0.08;
 export const NG_PENSION_EMPLOYER_RATE = 0.10;
 export const NG_NSITF_EMPLOYER_RATE = 0.01;
+export const NG_NHF_RATE = 0.025;
 
-/** Optional Nigerian inputs, read from employees.statutory_profile. Amounts are annual naira. */
+/** Nigerian inputs, read from employees.statutory_profile. Amounts are annual naira. */
 export interface NigeriaPayProfile {
-  annualBasic?: number;
-  annualHousing?: number;
-  annualTransport?: number;
+  /** How annual_salary is read: total regular pay ("package", default) or basic pay. */
+  salaryBasis?: NigeriaSalaryBasis;
   annualRent?: number;
   lifeAssurancePremium?: number;
   /** NHF election (voluntary for private-sector staff). Default false. */
@@ -57,9 +68,7 @@ const bool = (v: unknown): boolean | undefined => {
 export function nigeriaProfileFromStatutory(profile: unknown): NigeriaPayProfile {
   const p = (profile && typeof profile === 'object' ? profile : {}) as Record<string, unknown>;
   return {
-    annualBasic: num(p.annual_basic),
-    annualHousing: num(p.annual_housing),
-    annualTransport: num(p.annual_transport),
+    salaryBasis: p.salary_basis === 'basic' ? 'basic' : 'package',
     annualRent: num(p.annual_rent),
     lifeAssurancePremium: num(p.life_assurance_premium),
     nhfOptIn: bool(p.nhf_opt_in) ?? (typeof p.nhf_number === 'string' && p.nhf_number.trim() !== '' ? true : undefined),
@@ -81,62 +90,71 @@ export function isNigeria(country: unknown): boolean {
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 /**
- * Calculates one Nigerian pay slip. Regular pay is annualised for PAYE; bonus, commission and
- * other one-off earnings are taxed at the marginal rate (annual tax with them minus without),
- * and are excluded from the pension base.
+ * Calculates one Nigerian pay slip.
+ *
+ * `info.commission` carries the incentive and `info.overtimeAmount` the overtime in naira
+ * (both already resolved from "% of basic" or a fixed amount by the pay-run screen).
  */
 export function calculateNigeriaPayStub(
   info: EmployeePayInfo,
   profile: NigeriaPayProfile = {},
   payPeriodStart?: string,
 ): PayStubCalculation {
-  const { regularEarnings, overtimeEarnings, vacationPay, grossPay } = calculateEarnings(info);
   const periods = getPayPeriodsPerYear(info.payFrequency);
-  const oneOff = (info.bonus || 0) + (info.commission || 0) + (info.otherEarnings || 0);
-  const recurring = Math.max(0, grossPay - oneOff);
+  const generic = calculateEarnings(info);
+
+  // Regular pay: salaried staff by salary basis; hourly staff from hours worked.
+  const regular = info.annualSalary && info.annualSalary > 0
+    ? periodRegularPay(info.annualSalary, periods, profile.salaryBasis)
+    : generic.regularEarnings;
+  const vacationPay = generic.vacationPay;
+  const parts = splitNigeriaRegular(regular);
+
+  const overtime = info.overtimeAmount !== undefined
+    ? Math.max(0, info.overtimeAmount)
+    : info.hourlyRate && info.overtimeHours > 0 ? info.overtimeHours * info.hourlyRate * 1.5 : 0;
+  const incentive = info.commission || 0;
+  const bonus = info.bonus || 0;
+  const other = info.otherEarnings || 0;
+  const adHoc = overtime + incentive + bonus + other;
+
+  const recurring = regular + vacationPay;
+  const grossPay = recurring + adHoc;
   const annualRecurring = recurring * periods;
 
-  // Pensionable base: basic + housing + transport when the split is known, else recurring pay.
-  const hasSplit = !!(profile.annualBasic || profile.annualHousing || profile.annualTransport);
-  const annualPensionable = hasSplit
-    ? (profile.annualBasic || 0) + (profile.annualHousing || 0) + (profile.annualTransport || 0)
-    : annualRecurring;
-  const scale = hasSplit && annualRecurring > 0 ? Math.min(1, annualRecurring / annualPensionable) : 1;
-
-  // Without a split, recurring pay stands in for basic so pension and NHF use the same base
-  // whether or not one-off earnings are added.
   const engineInput = {
-    annualBasic: hasSplit ? (profile.annualBasic || 0) * scale : annualRecurring,
-    annualHousing: hasSplit ? (profile.annualHousing || 0) * scale : 0,
-    annualTransport: hasSplit ? (profile.annualTransport || 0) * scale : 0,
+    annualBasic: parts.basic * periods,
+    annualHousing: parts.housing * periods,
+    annualTransport: parts.transport * periods,
     annualRent: profile.annualRent,
     annualLifeAssurance: profile.lifeAssurancePremium,
     payPeriodStart,
-    nhfOptIn: profile.nhfOptIn ?? false,
+    nhfOptIn: !info.eiExempt && (profile.nhfOptIn ?? false),
+    pensionExempt: !!info.cppExempt,
   };
   const base = calculateNigeriaAnnualPaye({ ...engineInput, annualGross: annualRecurring });
-  const withExtras = oneOff > 0
-    ? calculateNigeriaAnnualPaye({ ...engineInput, annualGross: annualRecurring + oneOff })
+  const withAdHoc = adHoc > 0
+    ? calculateNigeriaAnnualPaye({ ...engineInput, annualGross: annualRecurring + adHoc })
     : base;
 
-  const paye = base.tax / periods + (withExtras.tax - base.tax);
+  const paye = base.tax / periods + (withAdHoc.tax - base.tax);
   const pensionEmployee = base.pension / periods;
-  const employerRate = (profile.employerPensionRate ?? NG_PENSION_EMPLOYER_RATE * 100) / 100;
-  const pensionEmployer = (pensionEmployee / NG_PENSION_EMPLOYEE_RATE) * Math.max(NG_PENSION_EMPLOYER_RATE, employerRate);
+  const employerRate = Math.max(NG_PENSION_EMPLOYER_RATE, (profile.employerPensionRate ?? NG_PENSION_EMPLOYER_RATE * 100) / 100);
+  const pensionEmployer = info.cppExempt ? 0 : parts.pensionable * employerRate;
   const nhf = base.nhf / periods;
   const nsitf = grossPay * NG_NSITF_EMPLOYER_RATE;
   const additional = info.additionalTaxDeduction || 0;
 
-  const totalDeductions = pensionEmployee + nhf + paye + additional;
+  const totalDeductions = r2(pensionEmployee) + r2(nhf) + r2(paye) + additional;
   const totalEmployerCost = pensionEmployer + nsitf;
 
   return {
-    regularEarnings: r2(regularEarnings),
-    overtimeEarnings: r2(overtimeEarnings),
+    regularEarnings: r2(regular),
+    overtimeEarnings: r2(overtime),
     vacationPay: r2(vacationPay),
-    bonus: info.bonus,
-    commission: info.commission,
-    otherEarnings: info.otherEarnings,
+    bonus: r2(bonus),
+    commission: r2(incentive),
+    otherEarnings: r2(other),
     grossPay: r2(grossPay),
 
     cppContribution: r2(pensionEmployee),

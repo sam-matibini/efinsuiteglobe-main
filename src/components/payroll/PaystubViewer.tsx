@@ -24,6 +24,8 @@ import eFinSuiteGlobeLogo from '@/assets/efinsuite-globe-logo.png';
 import { copyTextToClipboard, tryOpenInNewTab } from '@/lib/share';
 import { useTwilioShare } from '@/hooks/useTwilioShare';
 import { buildAddressLines, generatePayStubPdf, loadImageAsDataUrl } from '@/lib/generatePayStubPdf';
+import { firstCountryCode } from '@/lib/payroll/countryCode';
+import { payslipDeductionLines, payslipEarningLines, payslipEmployerLines, payslipExcelRow, payslipRegionLabel, payslipYtdTotals, type PayslipAmounts } from '@/lib/payroll/payslipLines';
 import { useCurrencyFormatter } from '@/hooks/useCurrencyFormatter';
 
 interface PayStubData {
@@ -67,6 +69,16 @@ interface PayStubData {
   ytdProvincialTax: number;
   ytdTax?: number; // Combined Federal + Provincial Tax YTD
   ytdNetPay?: number; // Net Pay YTD
+  bonus?: number;
+  commission?: number; // Nigeria: incentive
+  otherEarnings?: number;
+  employerPension?: number;
+  employerSocial?: number;
+  ytdEarnings?: PayslipAmounts['ytdEarnings'];
+  ytdOtherDeductions?: number;
+  ytdTotalDeductions?: number;
+  ytdEmployerPension?: number;
+  ytdEmployerSocial?: number;
 }
 
 interface PaystubViewerProps {
@@ -75,9 +87,16 @@ interface PaystubViewerProps {
   companyLogo?: string | null;
   currencyCode?: string;
   locale?: string;
+  /** ISO country of the employer; resolved from the stub addresses when omitted. */
+  countryCode?: string;
 }
 
-export function PaystubViewer({ payStub, companyName, companyLogo, currencyCode, locale }: PaystubViewerProps) {
+export function PaystubViewer({ payStub, companyName, companyLogo, currencyCode, locale, countryCode }: PaystubViewerProps) {
+  const country = countryCode || firstCountryCode([payStub.companyCountry, payStub.employeeCountry], 'CA');
+  const earningLines = payslipEarningLines(country, payStub);
+  const deductionLines = payslipDeductionLines(country, payStub);
+  const employerLines = payslipEmployerLines(country, payStub);
+  const ytdTotals = payslipYtdTotals(country, payStub);
   const [isPrinting, setIsPrinting] = useState(false);
   const { shareWhatsAppNoRecipient, shareSMSNoRecipient } = useTwilioShare();
   const { currencyCode: orgCurrency, locale: orgLocale } = useCurrencyFormatter();
@@ -142,9 +161,9 @@ export function PaystubViewer({ payStub, companyName, companyLogo, currencyCode,
       vacationHours: 0,
       vacationPay: payStub.vacationPay,
       sickHours: 0,
-      bonus: 0,
-      commission: 0,
-      otherEarnings: 0,
+      bonus: payStub.bonus ?? 0,
+      commission: payStub.commission ?? 0,
+      otherEarnings: payStub.otherEarnings ?? 0,
       grossPay: payStub.grossPay,
       cppContribution: payStub.cppContribution,
       eiPremium: payStub.eiPremium,
@@ -165,7 +184,15 @@ export function PaystubViewer({ payStub, companyName, companyLogo, currencyCode,
       companyProvince: payStub.companyProvince,
       companyPostalCode: payStub.companyPostalCode,
       companyCountry: payStub.companyCountry,
-      countryCode: (payStub.companyCountry || payStub.employeeCountry || 'CA').toUpperCase().slice(0, 2),
+      employerPension: payStub.employerPension,
+      employerSocial: payStub.employerSocial,
+      ytdEarnings: payStub.ytdEarnings,
+      ytdOtherDeductions: payStub.ytdOtherDeductions,
+      ytdTotalDeductions: payStub.ytdTotalDeductions,
+      ytdNetPay: payStub.ytdNetPay,
+      ytdEmployerPension: payStub.ytdEmployerPension,
+      ytdEmployerSocial: payStub.ytdEmployerSocial,
+      countryCode: country,
       logoDataUrl,
       logoMimeType: 'PNG',
     });
@@ -207,9 +234,6 @@ export function PaystubViewer({ payStub, companyName, companyLogo, currencyCode,
   };
 
   const handleExportExcel = () => {
-    // Compute derived values if not provided
-    const ytdTax = payStub.ytdTax ?? (payStub.ytdFederalTax + payStub.ytdProvincialTax);
-    const ytdNetPay = payStub.ytdNetPay ?? (payStub.ytdGross - payStub.ytdCpp - payStub.ytdEi - ytdTax);
     
     const data = [{
       'Employee Name': payStub.employeeName,
@@ -217,25 +241,8 @@ export function PaystubViewer({ payStub, companyName, companyLogo, currencyCode,
       'Pay Period Start': payStub.payPeriodStart,
       'Pay Period End': payStub.payPeriodEnd,
       'Pay Date': payStub.payDate,
-      'Regular Hours': payStub.regularHours,
-      'Regular Earnings': payStub.regularEarnings,
-      'Overtime Hours': payStub.overtimeHours,
-      'Overtime Earnings': payStub.overtimeEarnings,
-      'Vacation Pay': payStub.vacationPay,
-      'Gross Pay': payStub.grossPay,
-      'CPP': payStub.cppContribution,
-      'EI': payStub.eiPremium,
-      'Federal Tax': payStub.federalTax,
-      'Provincial Tax': payStub.provincialTax,
-      'Total Deductions': payStub.totalDeductions,
-      'Net Pay': payStub.netPay,
-      'YTD Gross': payStub.ytdGross,
-      'YTD CPP': payStub.ytdCpp,
-      'YTD EI': payStub.ytdEi,
-      'YTD Federal Tax': payStub.ytdFederalTax,
-      'YTD Provincial Tax': payStub.ytdProvincialTax,
-      'YTD Tax': ytdTax,
-      'YTD Net Pay': ytdNetPay,
+      ...(country === 'NG' ? {} : { 'Regular Hours': payStub.regularHours, 'Overtime Hours': payStub.overtimeHours }),
+      ...payslipExcelRow(country, payStub),
     }];
 
     const worksheet = XLSX.utils.json_to_sheet(data);
@@ -332,7 +339,7 @@ export function PaystubViewer({ payStub, companyName, companyLogo, currencyCode,
             <p key={line} className="text-sm text-muted-foreground">{line}</p>
           ))}
           <p className="text-sm text-muted-foreground">Employee #: {payStub.employeeNumber}</p>
-          {payStub.province && <p className="text-sm text-muted-foreground">Province: {payStub.province}</p>}
+          {payStub.province && <p className="text-sm text-muted-foreground">{payslipRegionLabel(country)}: {payStub.province}</p>}
         </div>
         <div className="text-right">
           <p className="text-sm">Pay Period: {formatDate(payStub.payPeriodStart)} - {formatDate(payStub.payPeriodEnd)}</p>
@@ -340,125 +347,74 @@ export function PaystubViewer({ payStub, companyName, companyLogo, currencyCode,
         </div>
       </div>
       
-      {/* Earnings */}
-      <div className="mb-4">
-        <h3 className="font-semibold mb-2">Earnings</h3>
-        <Separator className="mb-2" />
-        
-        {payStub.regularHours > 0 && (
-          <div className="flex justify-between text-sm py-1">
-            <span className="text-muted-foreground">Regular ({payStub.regularHours}h)</span>
-            <span>{formatCurrency(payStub.regularEarnings)}</span>
-          </div>
-        )}
-        
-        {payStub.overtimeHours > 0 && (
-          <div className="flex justify-between text-sm py-1">
-            <span className="text-muted-foreground">Overtime ({payStub.overtimeHours}h)</span>
-            <span>{formatCurrency(payStub.overtimeEarnings)}</span>
-          </div>
-        )}
-        
-        {payStub.vacationPay > 0 && (
-          <div className="flex justify-between text-sm py-1">
-            <span className="text-muted-foreground">Vacation Pay</span>
-            <span>{formatCurrency(payStub.vacationPay)}</span>
-          </div>
-        )}
-        
-        <div className="flex justify-between font-semibold pt-2">
-          <span>Gross Pay</span>
-          <span>{formatCurrency(payStub.grossPay)}</span>
+      {/* Earnings & deductions: Current and Year to date */}
+      {([
+        { title: 'Earnings', rows: earningLines.map((l) => ({ label: `${l.label}${l.hours ? ` (${l.hours}h)` : ''}`, current: l.amount, ytd: l.ytd })), total: { label: 'Gross Pay', current: payStub.grossPay, ytd: ytdTotals.gross } },
+        { title: 'Deductions', rows: deductionLines.map((l) => ({ label: l.label, current: l.current, ytd: l.ytd })), total: { label: 'Total Deductions', current: payStub.totalDeductions, ytd: ytdTotals.totalDeductions } },
+      ] as const).map((section) => (
+        <div key={section.title} className="mb-4 overflow-hidden rounded-md border">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-800 text-white">
+              <tr>
+                <th className="px-3 py-2 text-left font-semibold uppercase tracking-wide text-xs">{section.title}</th>
+                <th className="px-3 py-2 text-right font-semibold text-xs w-36">Current</th>
+                <th className="px-3 py-2 text-right font-semibold text-xs w-36">Year to date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {section.rows.map((r, i) => (
+                <tr key={r.label} className={i % 2 ? 'bg-muted/40' : ''}>
+                  <td className="px-3 py-1.5">{r.label}</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums">{formatCurrency(r.current)}</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">{r.ytd !== undefined ? formatCurrency(r.ytd) : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot className="bg-muted font-semibold">
+              <tr>
+                <td className="px-3 py-2 uppercase text-xs tracking-wide">{section.total.label}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(section.total.current)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(section.total.ytd)}</td>
+              </tr>
+            </tfoot>
+          </table>
         </div>
-      </div>
-      
-      {/* Deductions */}
-      <div className="mb-4">
-        <h3 className="font-semibold mb-2">Deductions</h3>
-        <Separator className="mb-2" />
-        
-        {payStub.cppContribution > 0 && (
-          <div className="flex justify-between text-sm py-1">
-            <span className="text-amber-700">CPP (Employee)</span>
-            <span className="text-amber-700">({formatCurrency(payStub.cppContribution)})</span>
-          </div>
-        )}
-        
-        {payStub.eiPremium > 0 && (
-          <div className="flex justify-between text-sm py-1">
-            <span className="text-amber-700">EI (Employee)</span>
-            <span className="text-amber-700">({formatCurrency(payStub.eiPremium)})</span>
-          </div>
-        )}
-        
-        {payStub.federalTax > 0 && (
-          <div className="flex justify-between text-sm py-1">
-            <span className="text-muted-foreground">Federal Tax</span>
-            <span className="text-muted-foreground">({formatCurrency(payStub.federalTax)})</span>
-          </div>
-        )}
-        
-        {payStub.provincialTax > 0 && (
-          <div className="flex justify-between text-sm py-1">
-            <span className="text-muted-foreground">Provincial Tax</span>
-            <span className="text-muted-foreground">({formatCurrency(payStub.provincialTax)})</span>
-          </div>
-        )}
-        
-        <div className="flex justify-between font-semibold pt-2">
-          <span>Total Deductions</span>
-          <span className="text-destructive">({formatCurrency(payStub.totalDeductions)})</span>
-        </div>
-      </div>
-      
+      ))}
+
       {/* Net Pay */}
       <div className="bg-muted/50 p-4 rounded-lg mb-4">
         <div className="flex justify-between items-center">
           <span className="font-semibold">Net Pay</span>
-          <span className="text-2xl font-bold text-success">{formatCurrency(payStub.netPay)}</span>
+          <div className="text-right">
+            <span className="text-2xl font-bold text-success">{formatCurrency(payStub.netPay)}</span>
+            <p className="text-xs text-muted-foreground">Year to date {formatCurrency(ytdTotals.net)}</p>
+          </div>
         </div>
       </div>
       
-      {/* Year-to-Date */}
-      <div className="mb-6">
-        <h3 className="font-semibold mb-2">Year-to-Date</h3>
-        {(() => {
-          const ytdTax = payStub.ytdTax ?? (payStub.ytdFederalTax + payStub.ytdProvincialTax);
-          const ytdNetPay = payStub.ytdNetPay ?? (payStub.ytdGross - payStub.ytdCpp - payStub.ytdEi - ytdTax);
-          return (
-            <div className="grid grid-cols-3 gap-x-4 gap-y-2 text-sm">
-              <div>
-                <span className="text-amber-700">Gross:</span>
-                <span className="ml-2">{formatCurrency(payStub.ytdGross)}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">CPP:</span>
-                <span className="ml-2">{formatCurrency(payStub.ytdCpp)}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">EI:</span>
-                <span className="ml-2">{formatCurrency(payStub.ytdEi)}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Fed Tax:</span>
-                <span className="ml-2">{formatCurrency(payStub.ytdFederalTax)}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Prov Tax:</span>
-                <span className="ml-2">{formatCurrency(payStub.ytdProvincialTax)}</span>
-              </div>
-              <div>
-                <span className="text-destructive font-medium">Total Tax:</span>
-                <span className="ml-2">{formatCurrency(ytdTax)}</span>
-              </div>
-              <div className="col-span-3 pt-2 border-t mt-2">
-                <span className="text-success font-semibold">YTD Net Pay:</span>
-                <span className="ml-2 font-semibold text-success">{formatCurrency(ytdNetPay)}</span>
-              </div>
-            </div>
-          );
-        })()}
-      </div>
+      {/* Employer contributions (Nigeria) */}
+      {employerLines.length > 0 && (
+        <div className="mb-6 overflow-hidden rounded-md border">
+          <table className="w-full text-sm text-muted-foreground">
+            <thead className="bg-muted">
+              <tr>
+                <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-foreground">Employer contributions <span className="normal-case font-normal">(not deducted from pay)</span></th>
+                <th className="px-3 py-2 text-right text-xs font-semibold w-36 text-foreground">Current</th>
+                <th className="px-3 py-2 text-right text-xs font-semibold w-36 text-foreground">Year to date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {employerLines.map((l) => (
+                <tr key={l.label}>
+                  <td className="px-3 py-1.5">{l.label}</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums">{formatCurrency(l.amount)}</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums">{l.ytd !== undefined ? formatCurrency(l.ytd) : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       
       {/* Action Buttons */}
       <div className="flex justify-center gap-2">

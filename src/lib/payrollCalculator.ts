@@ -40,6 +40,8 @@ export interface EmployeePayInfo {
   ytdProvincialTax: number;
   cppExempt?: boolean;
   eiExempt?: boolean;
+  /** Overtime as a naira/currency amount (Nigeria: % of basic or fixed), instead of hours × rate. */
+  overtimeAmount?: number;
 }
 
 export interface PayStubCalculation {

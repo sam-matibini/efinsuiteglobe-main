@@ -98,6 +98,8 @@ export function calculateNigeriaAnnualPaye(input: {
    * (the original behaviour).
    */
   nhfOptIn?: boolean;
+  /** Employee is exempt from Pension Reform Act contributions: no pension and no pension relief. */
+  pensionExempt?: boolean;
 }): {
   taxableIncome: number;
   tax: number;
@@ -114,7 +116,7 @@ export function calculateNigeriaAnnualPaye(input: {
     input.annualTransport || 0,
     gross,
   );
-  const pension = pensionable * 0.08;
+  const pension = input.pensionExempt ? 0 : pensionable * 0.08;
   // NHF is opt-in (PRA/NHF Act: employee election, 2.5% of basic). Only
   // apply automatically when caller supplies an explicit basic-salary split.
   const nhf = input.nhfOptIn === undefined
