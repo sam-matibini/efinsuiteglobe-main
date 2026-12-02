@@ -59,6 +59,9 @@ export interface NgReportStub {
   provincial_tax?: number | null;
   other_deductions?: number | null;
   total_deductions?: number | null;
+  advance_overtime?: number | null;
+  advance_other_earnings?: number | null;
+  advance_recovery?: number | null;
   net_pay: number;
 }
 
@@ -208,6 +211,8 @@ function slip(s: NgReportStub) {
     paye: n(s.federal_tax) + n(s.provincial_tax),
     otherDed: n(s.other_deductions),
     totalDed: n(s.total_deductions),
+    advanceRecovery: n(s.advance_recovery),
+    advanceEarnings: n(s.advance_overtime) + n(s.advance_other_earnings),
     net: n(s.net_pay),
   };
 }
@@ -544,6 +549,7 @@ const JOURNAL_ACCOUNTS: { key: keyof Slip | 'pensionTotal'; account: string; sid
   { key: 'nhf', account: 'NHF payable (FMBN)', side: 'Cr' },
   { key: 'nsitf', account: 'NSITF payable', side: 'Cr' },
   { key: 'otherDed', account: 'Other payroll deductions payable', side: 'Cr' },
+  { key: 'advanceRecovery', account: 'Staff advances (paid during the period, recovered)', side: 'Cr' },
   { key: 'net', account: 'Net salaries payable', side: 'Cr' },
 ];
 
@@ -582,7 +588,7 @@ function accountantRegister(ctx: NgReportContext): NgBuildResult {
     { key: 'basic', label: 'Basic', type: 'money' }, { key: 'housing', label: 'Housing', type: 'money' }, { key: 'transport', label: 'Transport', type: 'money' },
     { key: 'utility', label: 'Utility', type: 'money' }, { key: 'adHoc', label: 'Incentive/OT/bonus', type: 'money' }, { key: 'gross', label: 'Gross', type: 'money' },
     { key: 'pensionEE', label: 'Pension EE', type: 'money' }, { key: 'nhf', label: 'NHF', type: 'money' }, { key: 'paye', label: 'PAYE', type: 'money' },
-    { key: 'otherDed', label: 'Other ded.', type: 'money' }, { key: 'net', label: 'Net pay', type: 'money' },
+    { key: 'otherDed', label: 'Other ded.', type: 'money' }, { key: 'advanceRecovery', label: 'Advances recovered', type: 'money' }, { key: 'net', label: 'Net pay', type: 'money' },
     { key: 'pensionER', label: 'Pension ER', type: 'money' }, { key: 'nsitf', label: 'NSITF', type: 'money' },
   ];
   const rows = emp.ids.map((id) => {
@@ -591,13 +597,13 @@ function accountantRegister(ctx: NgReportContext): NgBuildResult {
     return {
       no: str(e?.employee_number), name: fullName(e, id), dept: str(e?.department) || '-',
       basic: r2(t.basic), housing: r2(t.housing), transport: r2(t.transport), utility: r2(t.utility), adHoc: r2(t.adHoc), gross: r2(t.gross),
-      pensionEE: r2(t.pensionEE), nhf: r2(t.nhf), paye: r2(t.paye), otherDed: r2(t.otherDed), net: r2(t.net), pensionER: r2(t.pensionER), nsitf: r2(t.nsitf),
+      pensionEE: r2(t.pensionEE), nhf: r2(t.nhf), paye: r2(t.paye), otherDed: r2(t.otherDed), advanceRecovery: r2(t.advanceRecovery), net: r2(t.net), pensionER: r2(t.pensionER), nsitf: r2(t.nsitf),
     };
   }).sort(sortByName);
   const keys = cols.filter((c) => c.type === 'money').map((c) => c.key);
   return {
     tables: [{ title: 'Payroll register', columns: cols, rows, totals: sumRows(rows, keys, { name: `Total (${rows.length} employees)` }) }],
-    notes: ['Gross = basic + housing + transport + utility + incentive/overtime/bonus. Net = gross − pension (employee) − NHF − PAYE − other deductions.'],
+    notes: ['Gross = basic + housing + transport + utility + incentive/overtime/bonus (including advances paid during the period). Net = gross − pension (employee) − NHF − PAYE − other deductions − advances already paid.'],
     warnings: baseWarnings(ctx, stubs),
   };
 }

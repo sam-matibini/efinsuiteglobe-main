@@ -42,6 +42,11 @@ export interface EmployeePayInfo {
   eiExempt?: boolean;
   /** Overtime as a naira/currency amount (Nigeria: % of basic or fixed), instead of hours × rate. */
   overtimeAmount?: number;
+  /** Advances paid earlier in the period, now added to gross (see lib/payroll/payrollAdvances). */
+  advanceOvertime?: number;
+  advanceOtherEarnings?: number;
+  /** Extra pensionable pay this period (e.g. overtime advances when company policy makes them pensionable). */
+  pensionableExtra?: number;
 }
 
 export interface PayStubCalculation {

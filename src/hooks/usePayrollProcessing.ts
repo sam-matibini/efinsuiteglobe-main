@@ -13,6 +13,15 @@ import { postPayrollJournalEntries } from '@/lib/payrollJournalPosting';
 import { recordPayrollTaxes } from '@/lib/ngTax/integration';
 import { getPayPeriodsPerYear } from '@/lib/payrollCalculator';
 import { calculateNigeriaPayStub, isNigeria, nigeriaProfileFromStatutory, NG_PENSION_EMPLOYEE_RATE } from '@/lib/payroll/nigeriaPayStub';
+import {
+  advanceStatuses,
+  allocateRecovery,
+  payrollPolicyFrom,
+  planAdvancesForRun,
+  type AdvanceRecovery,
+  type PayrollAdvance,
+  type RecoveryLine,
+} from '@/lib/payroll/payrollAdvances';
 
 export interface TimesheetEntry {
   employeeId: string;
@@ -71,6 +80,33 @@ export function usePayrollProcessing() {
       // not the Canadian CPP/EI/T4032 calculator.
       const isNg = isNigeria(organization?.country);
       const ngLedgerInputs = new Map<string, { pensionEmployee: number; nhfEmployee: number; periods: number; paye: number; annualRent?: number }>();
+
+      // Advances paid since the last run (overtime advances, salary advances, …) are brought
+      // into this run: earnings advances are taxed, and everything already paid is deducted
+      // from net pay. Recoveries for this run are ignored so re-processing starts afresh.
+      const policy = payrollPolicyFrom(organization);
+      let advanceStatusList = advanceStatuses([], []);
+      {
+        const ids = timesheets.map((t) => t.employeeId);
+        const { data: advRows, error: advErr } = await supabase
+          .from('payroll_advances')
+          .select('id, employee_id, advance_type, amount, paid_date, reference, description, cancelled_at')
+          .eq('organization_id', payRun.organization_id)
+          .in('employee_id', ids)
+          .is('cancelled_at', null)
+          .lte('paid_date', payRun.pay_period_end);
+        if (advErr) {
+          console.warn('Payroll advances not loaded (run the payroll_advances migration):', advErr.message);
+        } else if (advRows?.length) {
+          const { data: recRows, error: recErr } = await supabase
+            .from('payroll_advance_recoveries')
+            .select('advance_id, pay_run_id, amount_recovered, earnings_included')
+            .in('advance_id', advRows.map((a) => a.id));
+          if (recErr) throw recErr;
+          advanceStatusList = advanceStatuses(advRows as PayrollAdvance[], (recRows ?? []) as AdvanceRecovery[], payRunId);
+        }
+      }
+      const recoveriesByEmployee = new Map<string, RecoveryLine[]>();
 
       for (const timesheet of timesheets) {
         const employee = freshEmployees.find(e => e.id === timesheet.employeeId);
@@ -147,9 +183,41 @@ export function usePayrollProcessing() {
         const ngProfile = isNg
           ? nigeriaProfileFromStatutory((employee as { statutory_profile?: unknown }).statutory_profile)
           : null;
+        const advancePlan = planAdvancesForRun(advanceStatusList, employee.id, payRun.pay_period_end);
+        if (ngProfile) {
+          payInfo.advanceOvertime = advancePlan.overtime;
+          payInfo.advanceOtherEarnings = advancePlan.otherEarnings;
+          payInfo.pensionableExtra = policy.overtimeAdvancePensionable ? advancePlan.overtime : 0;
+        } else {
+          // Other countries' calculators take advance earnings as other earnings.
+          payInfo.otherEarnings += advancePlan.overtime + advancePlan.otherEarnings;
+        }
         const calculation = ngProfile
           ? calculateNigeriaPayStub(payInfo, ngProfile, payRun.pay_period_end)
           : calculatePayStub(payInfo);
+        const recovery = allocateRecovery(advancePlan, calculation.netPay);
+        if (recovery.total > 0) {
+          calculation.totalDeductions = Math.round((calculation.totalDeductions + recovery.total) * 100) / 100;
+          calculation.netPay = Math.round((calculation.netPay - recovery.total) * 100) / 100;
+        }
+        if (recovery.lines.length) recoveriesByEmployee.set(employee.id, recovery.lines);
+        const advanceColumns = advancePlan.items.length
+          ? {
+              advance_overtime: ngProfile ? advancePlan.overtime : 0,
+              advance_other_earnings: ngProfile ? advancePlan.otherEarnings : advancePlan.overtime + advancePlan.otherEarnings,
+              advance_recovery: recovery.total,
+              advance_details: recovery.lines.map((l) => ({
+                advance_id: l.advanceId,
+                type: l.type,
+                paid_date: l.paidDate,
+                reference: l.reference,
+                amount: l.advanceAmount,
+                included_in_earnings: l.earningsIncluded,
+                recovered: l.amountRecovered,
+                carried_forward: l.carriedForward,
+              })),
+            }
+          : {};
         if (ngProfile) {
           ngLedgerInputs.set(employee.id, {
             pensionEmployee: calculation.cppContribution,
@@ -204,6 +272,7 @@ export function usePayrollProcessing() {
           ytd_ei: calculation.ytdEi,
           ytd_federal_tax: calculation.ytdFederalTax,
           ytd_provincial_tax: calculation.ytdProvincialTax,
+          ...advanceColumns,
         });
       }
 
@@ -225,6 +294,24 @@ export function usePayrollProcessing() {
         
         if (stubsError) throw stubsError;
         insertedStubs = stubsData ?? [];
+      }
+
+      // Record which advances this run brought in (re-processing deleted the old rows with the stubs).
+      if (recoveriesByEmployee.size > 0) {
+        const stubByEmployee = new Map(insertedStubs.map((st: { id: string; employee_id: string }) => [st.employee_id, st.id]));
+        const rows = [...recoveriesByEmployee.entries()].flatMap(([employeeId, lines]) =>
+          lines.map((l) => ({
+            advance_id: l.advanceId,
+            pay_run_id: payRunId,
+            pay_stub_id: stubByEmployee.get(employeeId) ?? null,
+            employee_id: employeeId,
+            amount_recovered: l.amountRecovered,
+            earnings_included: l.earningsIncluded,
+          })),
+        );
+        await supabase.from('payroll_advance_recoveries').delete().eq('pay_run_id', payRunId);
+        const { error: recInsertErr } = await supabase.from('payroll_advance_recoveries').insert(rows);
+        if (recInsertErr) throw recInsertErr;
       }
 
       // NG Tax Engine — record PAYE + pension per stub (no-op for non-NG orgs)

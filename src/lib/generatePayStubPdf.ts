@@ -73,6 +73,12 @@ export interface PayStubData {
   ytdEmployerPension?: number;
   ytdEmployerSocial?: number;
 
+  // Advances paid during the period (see lib/payroll/payrollAdvances)
+  advanceOvertime?: number;
+  advanceOtherEarnings?: number;
+  advanceRecovery?: number;
+  ytdAdvanceRecovery?: number;
+
   // Company Info
   companyName?: string;
   companyAddressLine1?: string;

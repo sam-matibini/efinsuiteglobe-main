@@ -56,7 +56,7 @@ export function NigeriaStatutoryReports() {
       if (!runs?.length) return { stubs: [] as NgScheduleStub[], employees: [] as NgScheduleEmployee[], payDate: '' };
       const { data: stubs, error: stubErr } = await supabase
         .from('pay_stubs')
-        .select('employee_id, gross_pay, regular_earnings, overtime_earnings, bonus, commission, other_earnings, cpp_contribution, cpp_employer, ei_premium, ei_employer, federal_tax, provincial_tax, other_deductions, total_deductions, net_pay')
+        .select('*')
         .in('pay_run_id', runs.map((r) => r.id));
       if (stubErr) throw stubErr;
       const ids = [...new Set((stubs ?? []).map((s) => s.employee_id))];

@@ -24,6 +24,8 @@ export interface Organization {
   website: string | null;
   legal_name: string | null;
   business_number: string | null;
+  /** Company payroll rules (see lib/payroll/payrollAdvances payrollPolicyFrom). */
+  payroll_policy?: unknown;
   industry: string | null;
   fiscal_year_end_month: number | null;
   currency: string | null;

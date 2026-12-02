@@ -110,12 +110,18 @@ export function calculateNigeriaPayStub(
   const vacationPay = generic.vacationPay;
   const parts = splitNigeriaRegular(regular);
 
-  const overtime = info.overtimeAmount !== undefined
+  const advanceOvertime = Math.max(0, info.advanceOvertime || 0);
+  const advanceOther = Math.max(0, info.advanceOtherEarnings || 0);
+  const overtime = (info.overtimeAmount !== undefined
     ? Math.max(0, info.overtimeAmount)
-    : info.hourlyRate && info.overtimeHours > 0 ? info.overtimeHours * info.hourlyRate * 1.5 : 0;
+    : info.hourlyRate && info.overtimeHours > 0 ? info.overtimeHours * info.hourlyRate * 1.5 : 0) + advanceOvertime;
   const incentive = info.commission || 0;
   const bonus = info.bonus || 0;
-  const other = info.otherEarnings || 0;
+  const other = (info.otherEarnings || 0) + advanceOther;
+  // Pensionable one-off pay (company policy, e.g. overtime advances): pension on it is
+  // deducted this period and is a tax relief on the one-off pay.
+  const pensionableExtra = info.cppExempt ? 0 : Math.max(0, Math.min(info.pensionableExtra || 0, overtime + bonus + incentive + other));
+  const extraPensionEE = pensionableExtra * NG_PENSION_EMPLOYEE_RATE;
   const adHoc = overtime + incentive + bonus + other;
 
   const recurring = regular + vacationPay;
@@ -134,13 +140,13 @@ export function calculateNigeriaPayStub(
   };
   const base = calculateNigeriaAnnualPaye({ ...engineInput, annualGross: annualRecurring });
   const withAdHoc = adHoc > 0
-    ? calculateNigeriaAnnualPaye({ ...engineInput, annualGross: annualRecurring + adHoc })
+    ? calculateNigeriaAnnualPaye({ ...engineInput, annualGross: annualRecurring + adHoc, additionalRelief: extraPensionEE })
     : base;
 
   const paye = base.tax / periods + (withAdHoc.tax - base.tax);
-  const pensionEmployee = base.pension / periods;
+  const pensionEmployee = base.pension / periods + extraPensionEE;
   const employerRate = Math.max(NG_PENSION_EMPLOYER_RATE, (profile.employerPensionRate ?? NG_PENSION_EMPLOYER_RATE * 100) / 100);
-  const pensionEmployer = info.cppExempt ? 0 : parts.pensionable * employerRate;
+  const pensionEmployer = info.cppExempt ? 0 : (parts.pensionable + pensionableExtra) * employerRate;
   const nhf = base.nhf / periods;
   const nsitf = grossPay * NG_NSITF_EMPLOYER_RATE;
   const additional = info.additionalTaxDeduction || 0;

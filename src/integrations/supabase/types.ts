@@ -15848,6 +15848,7 @@ export type Database = {
           logo_url: string | null
           multi_currency_enabled: boolean
           name: string
+          payroll_policy: Json
           number_format: string | null
           owner_id: string | null
           payroll_account_number: string | null
@@ -15991,6 +15992,7 @@ export type Database = {
           logo_url?: string | null
           multi_currency_enabled?: boolean
           name: string
+          payroll_policy?: Json
           number_format?: string | null
           owner_id?: string | null
           payroll_account_number?: string | null
@@ -16134,6 +16136,7 @@ export type Database = {
           logo_url?: string | null
           multi_currency_enabled?: boolean
           name?: string
+          payroll_policy?: Json
           number_format?: string | null
           owner_id?: string | null
           payroll_account_number?: string | null
@@ -16482,6 +16485,10 @@ export type Database = {
       }
       pay_stubs: {
         Row: {
+          advance_details: Json
+          advance_other_earnings: number
+          advance_overtime: number
+          advance_recovery: number
           bonus: number | null
           commission: number | null
           cpp_contribution: number | null
@@ -16526,6 +16533,10 @@ export type Database = {
           ytd_provincial_tax: number | null
         }
         Insert: {
+          advance_details?: Json
+          advance_other_earnings?: number
+          advance_overtime?: number
+          advance_recovery?: number
           bonus?: number | null
           commission?: number | null
           cpp_contribution?: number | null
@@ -16570,6 +16581,10 @@ export type Database = {
           ytd_provincial_tax?: number | null
         }
         Update: {
+          advance_details?: Json
+          advance_other_earnings?: number
+          advance_overtime?: number
+          advance_recovery?: number
           bonus?: number | null
           commission?: number | null
           cpp_contribution?: number | null
@@ -16636,6 +16651,90 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      payroll_advance_recoveries: {
+        Row: {
+          id: string
+          advance_id: string
+          pay_run_id: string
+          pay_stub_id: string | null
+          employee_id: string
+          amount_recovered: number
+          earnings_included: boolean
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          advance_id: string
+          pay_run_id: string
+          pay_stub_id?: string | null
+          employee_id: string
+          amount_recovered?: number
+          earnings_included?: boolean
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          advance_id?: string
+          pay_run_id?: string
+          pay_stub_id?: string | null
+          employee_id?: string
+          amount_recovered?: number
+          earnings_included?: boolean
+          created_at?: string
+        }
+        Relationships: []
+      }
+      payroll_advances: {
+        Row: {
+          id: string
+          organization_id: string
+          employee_id: string
+          advance_type: string
+          amount: number
+          paid_date: string
+          reference: string | null
+          description: string | null
+          journal_entry_id: string | null
+          cancelled_at: string | null
+          cancelled_reason: string | null
+          created_by: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          organization_id: string
+          employee_id: string
+          advance_type: string
+          amount: number
+          paid_date: string
+          reference?: string | null
+          description?: string | null
+          journal_entry_id?: string | null
+          cancelled_at?: string | null
+          cancelled_reason?: string | null
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          organization_id?: string
+          employee_id?: string
+          advance_type?: string
+          amount?: number
+          paid_date?: string
+          reference?: string | null
+          description?: string | null
+          journal_entry_id?: string | null
+          cancelled_at?: string | null
+          cancelled_reason?: string | null
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
       }
       payment_approval_roles: {
         Row: {

@@ -35,6 +35,7 @@ export interface NgScheduleStub {
   provincial_tax?: number | null;
   other_deductions?: number | null;
   total_deductions?: number | null;
+  advance_recovery?: number | null;
   net_pay: number;
 }
 
@@ -58,6 +59,8 @@ export interface NgRegisterRow {
   paye: number;
   otherDeductions: number;
   totalDeductions: number;
+  /** Advances already paid during the period, deducted from net pay. */
+  advanceRecovery: number;
   net: number;
   pensionEmployer: number;
   nsitf: number;
@@ -104,7 +107,7 @@ export function stateIrsName(code?: string | null): string {
   return `${name} State Internal Revenue Service`;
 }
 
-const SUM_KEYS: (keyof NgRegisterRow)[] = ['basicAndAllowances', 'overtime', 'bonusAndOther', 'gross', 'pensionEmployee', 'nhf', 'paye', 'otherDeductions', 'totalDeductions', 'net', 'pensionEmployer', 'nsitf'];
+const SUM_KEYS: (keyof NgRegisterRow)[] = ['basicAndAllowances', 'overtime', 'bonusAndOther', 'gross', 'pensionEmployee', 'nhf', 'paye', 'otherDeductions', 'totalDeductions', 'advanceRecovery', 'net', 'pensionEmployer', 'nsitf'];
 function sum(rows: NgRegisterRow[]): Record<string, number> {
   const t: Record<string, number> = {};
   for (const k of SUM_KEYS) t[k] = r2(rows.reduce((s, r) => s + (r[k] as number), 0));
@@ -157,6 +160,7 @@ export function buildNgStatutorySchedules(input: {
       paye: r2(n(s.federal_tax) + n(s.provincial_tax)),
       otherDeductions: r2(n(s.other_deductions)),
       totalDeductions: r2(n(s.total_deductions)),
+      advanceRecovery: r2(n(s.advance_recovery)),
       net: r2(n(s.net_pay)),
       pensionEmployer: r2(n(s.cpp_employer)),
       nsitf: r2(n(s.ei_employer)),
@@ -188,6 +192,7 @@ export function buildNgStatutorySchedules(input: {
     { account: 'NHF payable (FMBN)', debit: 0, credit: totals.nhf },
     { account: 'NSITF payable', debit: 0, credit: totals.nsitf },
     { account: 'Other payroll deductions payable', debit: 0, credit: totals.otherDeductions },
+    { account: 'Staff advances (paid during the period, recovered)', debit: 0, credit: totals.advanceRecovery },
     { account: 'Net salaries payable', debit: 0, credit: totals.net },
   ].filter((l) => l.debit !== 0 || l.credit !== 0);
   const dr = r2(journal.reduce((s, l) => s + l.debit, 0));

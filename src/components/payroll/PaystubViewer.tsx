@@ -79,6 +79,10 @@ interface PayStubData {
   ytdTotalDeductions?: number;
   ytdEmployerPension?: number;
   ytdEmployerSocial?: number;
+  advanceOvertime?: number;
+  advanceOtherEarnings?: number;
+  advanceRecovery?: number;
+  ytdAdvanceRecovery?: number;
 }
 
 interface PaystubViewerProps {
@@ -192,6 +196,10 @@ export function PaystubViewer({ payStub, companyName, companyLogo, currencyCode,
       ytdNetPay: payStub.ytdNetPay,
       ytdEmployerPension: payStub.ytdEmployerPension,
       ytdEmployerSocial: payStub.ytdEmployerSocial,
+      advanceOvertime: payStub.advanceOvertime,
+      advanceOtherEarnings: payStub.advanceOtherEarnings,
+      advanceRecovery: payStub.advanceRecovery,
+      ytdAdvanceRecovery: payStub.ytdAdvanceRecovery,
       countryCode: country,
       logoDataUrl,
       logoMimeType: 'PNG',
