@@ -98,14 +98,15 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Prevent duplicates per (org, currency)
+    // Prevent duplicates per (org, currency). A failed row is retryable and is
+    // reused below instead of blocking the request.
     const { data: existing } = await admin
       .from('virtual_accounts')
       .select('id, status')
       .eq('organization_id', input.organization_id)
       .eq('currency', input.currency)
       .maybeSingle();
-    if (existing) {
+    if (existing && existing.status !== 'failed') {
       console.log('[efincash-proxy] duplicate virtual account -> 409', {
         organization_id: input.organization_id, currency: input.currency, existing_id: existing.id, existing_status: existing.status,
       });
@@ -115,32 +116,111 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Insert pending row
-    const { data: row, error: insertErr } = await admin
-      .from('virtual_accounts')
-      .insert({
-        organization_id: input.organization_id,
-        created_by: userId,
-        provider: 'efincash',
-        currency: input.currency,
-        email: input.email,
-        first_name: input.first_name ?? null,
-        last_name: input.last_name ?? null,
-        bvn_or_nin: input.bvn_or_nin ?? null,
-        status: 'pending',
-      })
-      .select()
-      .single();
-    if (insertErr || !row) {
-      console.error('[efincash-proxy] pending insert failed -> 500', {
-        organization_id: input.organization_id, currency: input.currency, error: insertErr?.message ?? 'no row returned',
+    // --- eFinCash auth ---
+    let accessToken = '';
+    try {
+      const resp = await fetch(`${EFINCASH_URL}/v1/flutterwave/auth/user_api/`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ user_key: apiKey }),
       });
-      return new Response(JSON.stringify({ error: insertErr?.message ?? 'Insert failed' }), {
-        status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      const authStatus = resp.status;
+      const text = await resp.text();
+      try {
+        const data = JSON.parse(text);
+        accessToken = data?.key ?? '';
+      } catch {
+        console.error('[efincash-proxy] auth response not JSON -> 502', {
+          provider_status: authStatus, body: text.slice(0, 500),
+        });
+        return new Response(JSON.stringify({ error: `[ERROR] Failed to parse access token response: ${text}` }), {
+          status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      if (!accessToken) {
+        console.error('[efincash-proxy] auth returned no access key -> 502', {
+          provider_status: authStatus, body: text.slice(0, 500),
+        });
+        return new Response(JSON.stringify({ error: 'eFinCash auth did not return an access key' }), {
+          status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+    } catch (e) {
+      console.error('[efincash-proxy] auth request failed -> 502', (e as Error).message);
+      return new Response(JSON.stringify({ error: `[ERROR] ${(e as Error).message}` }), {
+        status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
-    // Call eFinCash
+    // eFinCash virtual accounts take the token from /auth/user_api/ as
+    // `user_key` (verified: random/dummy keys get 400 {"message":"Unauthorized"},
+    // while this token reaches their DB layer). Body is flat:
+    // StaticVirtualSchema = { user_key, currency, email, bvn_or_nin?, first_name?, last_name? }.
+    const createAuth = { user_key: accessToken, mode: 'user_key=access_token' };
+
+    // Insert a pending row, or reuse the failed row so the unique
+    // (organization_id, currency) index doesn't block a retry.
+    let row: any = null;
+    if (existing) {
+      const { data: reused, error: resetErr } = await admin
+        .from('virtual_accounts')
+        .update({
+          created_by: userId,
+          provider: 'efincash',
+          email: input.email,
+          first_name: input.first_name ?? null,
+          last_name: input.last_name ?? null,
+          bvn_or_nin: input.bvn_or_nin ?? null,
+          status: 'pending',
+          account_number: null,
+          bank_name: null,
+          account_name: null,
+          provider_account_id: null,
+          raw_response: null,
+        })
+        .eq('id', existing.id)
+        .select()
+        .single();
+      if (resetErr || !reused) {
+        console.error('[efincash-proxy] failed row reset failed -> 500', {
+          organization_id: input.organization_id, currency: input.currency, existing_id: existing.id, error: resetErr?.message ?? 'no row returned',
+        });
+        return new Response(JSON.stringify({ error: resetErr?.message ?? 'Reset failed' }), {
+          status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      row = reused;
+      console.log('[efincash-proxy] retrying failed virtual account', { virtual_account_id: existing.id });
+    } else {
+      const { data: inserted, error: insertErr } = await admin
+        .from('virtual_accounts')
+        .insert({
+          organization_id: input.organization_id,
+          created_by: userId,
+          provider: 'efincash',
+          currency: input.currency,
+          email: input.email,
+          first_name: input.first_name ?? null,
+          last_name: input.last_name ?? null,
+          bvn_or_nin: input.bvn_or_nin ?? null,
+          status: 'pending',
+        })
+        .select()
+        .single();
+      if (insertErr || !inserted) {
+        console.error('[efincash-proxy] pending insert failed -> 500', {
+          organization_id: input.organization_id, currency: input.currency, error: insertErr?.message ?? 'no row returned',
+        });
+        return new Response(JSON.stringify({ error: insertErr?.message ?? 'Insert failed' }), {
+          status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      row = inserted;
+    }
+
+    // Create the virtual account with the credential eFinCash accepted.
     const payload = {
       currency: input.currency,
       email: input.email,
@@ -151,45 +231,12 @@ Deno.serve(async (req) => {
 
     let providerJson: any = null;
     let providerStatus = 0;
-    let accessToken = '';
     try {
-      const resp = await fetch(`${EFINCASH_URL}/v1/flutterwave/auth/user_api/`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ user_key: apiKey }),
-      });
-      providerStatus = resp.status;
-      const text = await resp.text();
-      try {
-        const data = JSON.parse(text);
-        accessToken = data?.key ?? '';
-      } catch {
-        console.error('[efincash-proxy] auth response not JSON -> 502', {
-          provider_status: providerStatus, body: text.slice(0, 500),
-        });
-        return new Response(JSON.stringify({ error: `[ERROR] Failed to parse access token response: ${text}` }), {
-          status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-      if (!accessToken) {
-        console.error('[efincash-proxy] auth returned no access key -> 502', { provider_status: providerStatus });
-        return new Response(JSON.stringify({ error: 'eFinCash auth did not return an access key' }), {
-          status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-    } catch (e) {
-      console.error('[efincash-proxy] auth request failed -> 502', (e as Error).message);
-      return new Response(JSON.stringify({ error: `[ERROR] ${ (e as Error).message }` }), {
-        status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       const resp = await fetch(`${EFINCASH_URL}/v1/flutterwave/flutter/permant/virtual/`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...payload, user_key: accessToken }),
+        headers,
+        body: JSON.stringify({ ...payload, user_key: createAuth.user_key }),
       });
       providerStatus = resp.status;
       const text = await resp.text();
@@ -209,6 +256,15 @@ Deno.serve(async (req) => {
       ? (fields.status_raw === 'active' ? 'active' : 'active')
       : (httpOk && outerOk ? 'pending' : 'failed');
 
+    const rawMessage = providerJson?.message ?? providerJson?.error ?? null;
+    const providerMessage = rawMessage == null
+      ? null
+      : typeof rawMessage === 'string' ? rawMessage : JSON.stringify(rawMessage);
+
+    // 5xx means eFinCash is reachable but failing (e.g. their DB is down), so
+    // report it as a retryable outage rather than a rejected request.
+    const responseStatus = success ? 200 : (providerStatus >= 500 ? 503 : 502);
+
     const { data: updated } = await admin
       .from('virtual_accounts')
       .update({
@@ -227,8 +283,10 @@ Deno.serve(async (req) => {
     console.log('[efincash-proxy] create finished', {
       success,
       status,
-      http_status: success ? 200 : 502,
+      http_status: responseStatus,
+      auth_mode: createAuth.mode,
       provider_status: providerStatus,
+      provider_message: providerMessage,
       organization_id: input.organization_id,
       currency: fields.currency ?? input.currency,
       account_number: fields.account_number,
@@ -236,8 +294,15 @@ Deno.serve(async (req) => {
     });
 
     return new Response(
-      JSON.stringify({ success, virtual_account: updated ?? row, provider_status: providerStatus, provider_response: providerJson }),
-      { status: success ? 200 : 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      JSON.stringify({
+        success,
+        error: success ? null : (providerMessage ?? 'eFinCash did not return an account'),
+        virtual_account: updated ?? row,
+        provider_status: providerStatus,
+        provider_message: providerMessage,
+        provider_response: providerJson,
+      }),
+      { status: responseStatus, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   } catch (e) {
     console.error('[efincash-proxy] unhandled error -> 500', (e as Error).message);

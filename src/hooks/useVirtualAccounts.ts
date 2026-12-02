@@ -56,7 +56,19 @@ export function useVirtualAccounts() {
       const { data, error } = await supabase.functions.invoke('efincash-proxy', {
         body: { organization_id: orgId, ...input },
       });
-      if (error) throw error;
+      if (error) {
+        // Surface the provider's own message (e.g. eFinCash "Unauthorized")
+        // instead of the generic "non-2xx status code" from functions.invoke.
+        let detail = error.message;
+        try {
+          const body = await (error as any).context?.json?.();
+          const raw = body?.provider_message ?? body?.error;
+          if (raw) detail = typeof raw === 'string' ? raw : JSON.stringify(raw);
+        } catch {
+          // keep the original message
+        }
+        throw new Error(detail);
+      }
       if ((data as any)?.error) {
         const msg = typeof (data as any).error === 'string'
           ? (data as any).error
