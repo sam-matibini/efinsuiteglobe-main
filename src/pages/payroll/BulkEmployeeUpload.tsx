@@ -377,7 +377,10 @@ function IgnoreButton({ onClick }: { onClick: () => void }) {
   );
 }
 
+const ngn = (n: number) => `₦${n.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`;
+
 function ReviewTable({ rows, onIgnore, onUndo }: { rows: RowPlan[]; onIgnore: (key: string) => void; onUndo: (key: string) => void }) {
+  const showRent = rows.some((r) => r.rentRelief);
   return (
     <div className="overflow-auto max-h-[460px] border rounded-md">
       <Table>
@@ -388,6 +391,7 @@ function ReviewTable({ rows, onIgnore, onUndo }: { rows: RowPlan[]; onIgnore: (k
             <TableHead className="w-44">Employee</TableHead>
             <TableHead className="w-36">Employee ID</TableHead>
             <TableHead className="w-20">Action</TableHead>
+            {showRent && <TableHead className="w-44 text-right" title="Rent Relief Allowance: 20% of annual rent paid, max ₦500,000 (Nigeria Tax Act 2025)">Annual rent → RRA</TableHead>}
             <TableHead>Issues</TableHead>
           </TableRow>
         </TableHeader>
@@ -403,6 +407,16 @@ function ReviewTable({ rows, onIgnore, onUndo }: { rows: RowPlan[]; onIgnore: (k
               <TableCell className="text-xs"><div className="font-medium">{r.name || '—'}</div><div className="text-muted-foreground">{r.email}</div></TableCell>
               <TableCell className="font-mono text-xs">{r.employeeNumber || '—'}</TableCell>
               <TableCell className="text-xs capitalize">{r.action === 'create' ? 'Add' : 'Update'}</TableCell>
+              {showRent && (
+                <TableCell className="text-xs text-right tabular-nums">
+                  {r.rentRelief ? (
+                    <>
+                      <div>{ngn(r.rentRelief.annualRent)}</div>
+                      <div className="text-success">RRA {ngn(r.rentRelief.relief)}{r.rentRelief.relief >= 500_000 ? ' (cap)' : ''}</div>
+                    </>
+                  ) : <span className="text-muted-foreground">—</span>}
+                </TableCell>
+              )}
               <TableCell className="text-xs space-y-0.5">
                 {r.errors.map((e, i) => (
                   <div key={`e${i}`} className="text-destructive">

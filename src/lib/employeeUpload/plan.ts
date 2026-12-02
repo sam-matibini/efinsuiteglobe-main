@@ -1,6 +1,7 @@
 // Turns parsed rows into an import plan: per-row action, issues, and the exact
 // payload that will be written to public.employees.
 
+import { calculateRentRelief } from '@/data/nigeriaPayrollRules';
 import { ParsedUpload, parseDate, parseMoney } from './parse';
 import { CountryRule, EMPLOYEE_STATUSES, EMPLOYMENT_TYPES, MAX_ROWS, PAY_FREQUENCIES, getCountryRule } from './schema';
 
@@ -30,6 +31,8 @@ export interface RowPlan {
   warnings: Issue[];
   /** Errors the user chose to ignore (set by applyIgnores). */
   ignored: Issue[];
+  /** Nigeria: rent given on this row and the Rent Relief Allowance it gives (NTA 2025). */
+  rentRelief?: { annualRent: number; relief: number };
   /** Insert payload (create) or update patch (update). */
   payload: Record<string, unknown>;
   raw: Record<string, string>;
@@ -306,6 +309,23 @@ export function buildPlan(parsed: ParsedUpload, ctx: PlanContext): UploadPlan {
       if (val) { profile[key] = val; profileChanged = true; }
       else if (!isCreate && ctx.replaceBlanks && presentColumns.has(col) && key in profile) { delete profile[key]; profileChanged = true; }
     }
+    // Annual rent paid → Rent Relief Allowance (NTA 2025: 20% of rent, max ₦500,000), applied by
+    // the PAYE engine from statutory_profile.annual_rent.
+    let rentRelief: RowPlan['rentRelief'];
+    if (v('annual_rent')) {
+      const rent = parseMoney(v('annual_rent'));
+      if (rent === null) soft('annual_rent', `Annual rent "${v('annual_rent')}" is not a number.`, 'Imported without annual rent (no rent relief).');
+      else if (rent < 0) soft('annual_rent', 'Annual rent cannot be negative.', 'Imported without annual rent (no rent relief).');
+      else {
+        profile.annual_rent = rent;
+        profileChanged = true;
+        rentRelief = { annualRent: rent, relief: calculateRentRelief(rent) };
+        if (goodSalary && rent > goodSalary) warn('annual_rent', `Annual rent ₦${rent.toLocaleString('en-NG')} is more than the annual salary — check the amount.`);
+      }
+    } else if (!isCreate && ctx.replaceBlanks && presentColumns.has('annual_rent') && 'annual_rent' in profile) {
+      delete profile.annual_rent;
+      profileChanged = true;
+    }
     if (rule.requireNin11 && v('tax_id') && !/^\d{8}-?\d{4}$|^\d{10,13}$/.test(v('tax_id').replace(/\s/g, ''))) {
       warn('tax_id', `TIN "${v('tax_id')}" does not look like a Nigerian TIN.`);
     }
@@ -328,6 +348,7 @@ export function buildPlan(parsed: ParsedUpload, ctx: PlanContext): UploadPlan {
       errors,
       warnings,
       ignored: [],
+      rentRelief,
       payload,
       raw: values,
     };
