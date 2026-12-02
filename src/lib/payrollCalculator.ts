@@ -1,3 +1,4 @@
+import type { AdHocEarning, NigeriaPayStructure, OtherDeduction, RecurringDeduction, StructureLineAmount } from '@/lib/payroll/payStructure';
 // Canadian Payroll Tax Calculator
 // Implements CRA payroll deduction formulas for 2025
 
@@ -47,6 +48,14 @@ export interface EmployeePayInfo {
   advanceOtherEarnings?: number;
   /** Extra pensionable pay this period (e.g. overtime advances when company policy makes them pensionable). */
   pensionableExtra?: number;
+  /** Nigeria: earnings structure (% of basic). Defaults to the standard 100/50/30/20. */
+  payStructure?: NigeriaPayStructure;
+  /** Nigeria: one-off earnings on this run (taxable; pensionable when flagged). */
+  adHocEarnings?: AdHocEarning[];
+  /** Nigeria: deductions set on the employee, taken every period. */
+  recurringDeductions?: RecurringDeduction[];
+  /** Nigeria: one-off deductions on this run (salary advance, OT, …). */
+  runDeductions?: OtherDeduction[];
 }
 
 export interface PayStubCalculation {
@@ -83,6 +92,16 @@ export interface PayStubCalculation {
   ytdEi: number;
   ytdFederalTax: number;
   ytdProvincialTax: number;
+
+  /** Nigeria: regular pay split over the structure. */
+  earningsBreakdown?: StructureLineAmount[];
+  /** Nigeria: one-off earnings included in otherEarnings. */
+  adHocEarnings?: AdHocEarning[];
+  /** Nigeria: other deductions taken from net pay (included in totalDeductions). */
+  otherDeductionLines?: OtherDeduction[];
+  otherDeductionsTotal?: number;
+  /** Deductions that could not be taken because net pay ran out. */
+  deductionShortfall?: number;
 }
 
 // Get number of pay periods per year

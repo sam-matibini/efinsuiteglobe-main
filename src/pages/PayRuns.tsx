@@ -1,3 +1,4 @@
+import { payslipDetailFromStub } from '@/lib/payroll/payslipLines';
 import { useState, useMemo } from 'react';
 import { Plus, Calendar, Download, MoreHorizontal, Play, Check, Clock, FileText, AlertCircle, Loader2, FileSpreadsheet, Eye, DollarSign, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -398,6 +399,7 @@ export default function PayRuns() {
           advanceOvertime: Number(stub.advance_overtime) || 0,
           advanceOtherEarnings: Number(stub.advance_other_earnings) || 0,
           advanceRecovery: Number(stub.advance_recovery) || 0,
+          ...payslipDetailFromStub(stub),
           companyName: org?.legal_name || org?.name || undefined,
           companyAddressLine1: (stub as any).employer_mailing_address_line1 || org?.address_line1 || undefined,
           companyAddressLine2: (stub as any).employer_mailing_address_line2 || org?.address_line2 || undefined,

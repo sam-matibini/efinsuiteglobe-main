@@ -83,6 +83,10 @@ interface PayStubData {
   advanceOtherEarnings?: number;
   advanceRecovery?: number;
   ytdAdvanceRecovery?: number;
+  earningsBreakdown?: PayslipAmounts['earningsBreakdown'];
+  adHocEarnings?: PayslipAmounts['adHocEarnings'];
+  deductionDetails?: PayslipAmounts['deductionDetails'];
+  ytdDeductionDetails?: PayslipAmounts['ytdDeductionDetails'];
 }
 
 interface PaystubViewerProps {
@@ -200,6 +204,10 @@ export function PaystubViewer({ payStub, companyName, companyLogo, currencyCode,
       advanceOtherEarnings: payStub.advanceOtherEarnings,
       advanceRecovery: payStub.advanceRecovery,
       ytdAdvanceRecovery: payStub.ytdAdvanceRecovery,
+      earningsBreakdown: payStub.earningsBreakdown,
+      adHocEarnings: payStub.adHocEarnings,
+      deductionDetails: payStub.deductionDetails,
+      ytdDeductionDetails: payStub.ytdDeductionDetails,
       countryCode: country,
       logoDataUrl,
       logoMimeType: 'PNG',

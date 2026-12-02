@@ -79,3 +79,69 @@ describe('tax ledger uses payslip PAYE', () => {
     expect(alignToPayslip(base, undefined)).toBe(base);
   });
 });
+
+describe('payslip: structure, ad hoc earnings and other deductions', () => {
+  const base = {
+    regularEarnings: 500_000, overtimeEarnings: 0, grossPay: 550_000,
+    cppContribution: 36_000, eiPremium: 0, federalTax: 75_020, provincialTax: 0,
+    otherDeductions: 27_500, totalDeductions: 138_520, netPay: 411_480,
+    otherEarnings: 50_000,
+    ytdGross: 0, ytdCpp: 0, ytdEi: 0, ytdFederalTax: 0, ytdProvincialTax: 0,
+  };
+
+  it('itemises ad hoc earnings and deductions, only when the employee has them', async () => {
+    const { payslipEarningLines, payslipDeductionLines, payslipDetailFromStub } = await import('./payslipLines');
+    const detail = payslipDetailFromStub({
+      earnings_breakdown: [
+        { key: 'basic', label: 'Basic Salary', pct_of_basic: 100, amount: 250_000 },
+        { key: 'housing', label: 'Housing Allowance', pct_of_basic: 50, amount: 125_000 },
+        { key: 'transport', label: 'Transport Allowance', pct_of_basic: 30, amount: 75_000 },
+        { key: 'utility', label: 'Utility/Other Allowance', pct_of_basic: 20, amount: 50_000 },
+      ],
+      ad_hoc_earnings: [{ label: 'Hazard Allowance', amount: 50_000, pensionable: false }],
+      deduction_details: [
+        { type: 'salary_advance', label: 'Salary Advance', amount: 20_000 },
+        { type: 'overtime', label: 'Overtime (OT) Recovery', amount: 7_500 },
+      ],
+    });
+    const earnings = payslipEarningLines('NG', { ...base, ...detail });
+    expect(earnings.map((l) => [l.label, l.amount])).toEqual([
+      ['Basic Salary', 250_000],
+      ['Housing Allowance (50% of basic)', 125_000],
+      ['Transport Allowance (30% of basic)', 75_000],
+      ['Utility/Other Allowance (20% of basic)', 50_000],
+      ['Hazard Allowance', 50_000],
+    ]);
+    const deductions = payslipDeductionLines('NG', { ...base, ...detail });
+    expect(deductions.map((l) => [l.label, l.current])).toEqual([
+      ['Pension - Employee (8%)', 36_000],
+      ['PAYE Income Tax', 75_020],
+      ['Salary Advance', 20_000],
+      ['Overtime (OT) Recovery', 7_500],
+    ]);
+    // An employee with none of these gets the plain slip.
+    const plain = payslipDeductionLines('NG', { ...base, otherDeductions: 0, otherEarnings: 0 });
+    expect(plain.map((l) => l.label)).toEqual(['Pension - Employee (8%)', 'PAYE Income Tax']);
+  });
+
+  it('YTD per structure line, ad hoc earning and deduction', async () => {
+    const { sumPayslipYtd, applyPayslipYtd } = await import('./payslipYtd');
+    const { payslipEarningLines, payslipDeductionLines } = await import('./payslipLines');
+    const ytd = sumPayslipYtd([
+      { regular_earnings: 500_000, other_earnings: 0, other_deductions: 0 }, // older stub: standard split
+      {
+        regular_earnings: 500_000, other_earnings: 50_000, other_deductions: 20_000,
+        ad_hoc_earnings: [{ label: 'Hazard Allowance', amount: 50_000 }],
+        deduction_details: [{ type: 'salary_advance', label: 'Salary Advance', amount: 20_000 }],
+      },
+    ]);
+    expect(ytd.structure.basic.amount).toBe(500_000);
+    expect(ytd.adHoc['Hazard Allowance']).toBe(50_000);
+    const data = applyPayslipYtd({ ...base, otherEarnings: 0, otherDeductions: 0 }, ytd);
+    const e = payslipEarningLines('NG', data);
+    expect(e.find((l) => l.label === 'Hazard Allowance')).toEqual({ label: 'Hazard Allowance', amount: 0, ytd: 50_000 });
+    const d = payslipDeductionLines('NG', data);
+    expect(d.find((l) => l.label === 'Salary Advance')).toEqual({ label: 'Salary Advance', current: 0, ytd: 20_000 });
+    expect(d.find((l) => l.label === 'Other Deductions')).toBeUndefined();
+  });
+});

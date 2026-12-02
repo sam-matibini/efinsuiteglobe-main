@@ -38,7 +38,7 @@ import { copyTextToClipboard, tryOpenInNewTab } from '@/lib/share';
 import { useTwilioShare } from '@/hooks/useTwilioShare';
 import { buildAddressLines, generatePayStubPdf as buildSharedPayStubPdf, withPayslipBranding, type PayStubData } from '@/lib/generatePayStubPdf';
 import { resolveCountryCode } from '@/lib/payroll/countryCode';
-import { payslipDeductionLines, payslipEarningLines, payslipEmployerLines, payslipRegionLabel, payslipYtdTotals, type PayslipAmounts } from '@/lib/payroll/payslipLines';
+import { payslipDeductionLines, payslipEarningLines, payslipEmployerLines, payslipRegionLabel, payslipYtdTotals, type PayslipAmounts, payslipDetailFromStub } from '@/lib/payroll/payslipLines';
 import { applyPayslipYtd, sumPayslipYtd, ytdRowsFor } from '@/lib/payroll/payslipYtd';
 
 type Employee = Database['public']['Tables']['employees']['Row'];
@@ -205,6 +205,7 @@ export default function EmployeePayHistoryDialog({ open, onOpenChange, employee 
       advanceOvertime: payStub.advance_overtime ?? 0,
       advanceOtherEarnings: payStub.advance_other_earnings ?? 0,
       advanceRecovery: payStub.advance_recovery ?? 0,
+      ...payslipDetailFromStub(payStub),
       companyName,
       companyAddressLine1: payStub.employer_mailing_address_line1 || org?.address_line1 || undefined,
       companyAddressLine2: payStub.employer_mailing_address_line2 || org?.address_line2 || undefined,

@@ -22,6 +22,7 @@ import {
   type PayrollAdvance,
   type RecoveryLine,
 } from '@/lib/payroll/payrollAdvances';
+import { resolvePayStructure, type AdHocEarning, type OtherDeduction } from '@/lib/payroll/payStructure';
 
 export interface TimesheetEntry {
   employeeId: string;
@@ -34,6 +35,10 @@ export interface TimesheetEntry {
   otherEarnings: number;
   /** Overtime as an amount (Nigeria: % of basic or fixed, resolved by the pay-run screen). */
   overtimeAmount?: number;
+  /** Nigeria: one-off earnings on this run (taxable; pensionable when flagged), in naira. */
+  adHocEarnings?: AdHocEarning[];
+  /** Nigeria: one-off deductions on this run (salary advance, OT, fines, …), in naira. */
+  deductions?: OtherDeduction[];
 }
 
 export function usePayrollProcessing() {
@@ -185,6 +190,16 @@ export function usePayrollProcessing() {
           : null;
         const advancePlan = planAdvancesForRun(advanceStatusList, employee.id, payRun.pay_period_end);
         if (ngProfile) {
+          // Earnings structure (employee override → company default → standard 100/50/30/20),
+          // the employee's recurring deductions, and this run's ad hoc earnings and deductions.
+          const resolved = resolvePayStructure(
+            (employee as { compensation_structure?: unknown }).compensation_structure,
+            (organization as { payroll_policy?: unknown } | null)?.payroll_policy,
+          );
+          payInfo.payStructure = resolved.structure;
+          payInfo.recurringDeductions = resolved.deductions;
+          payInfo.adHocEarnings = timesheet.adHocEarnings;
+          payInfo.runDeductions = timesheet.deductions;
           payInfo.advanceOvertime = advancePlan.overtime;
           payInfo.advanceOtherEarnings = advancePlan.otherEarnings;
           payInfo.pensionableExtra = policy.overtimeAdvancePensionable ? advancePlan.overtime : 0;
@@ -262,7 +277,7 @@ export function usePayrollProcessing() {
           ei_premium: calculation.eiPremium,
           federal_tax: calculation.federalTax,
           provincial_tax: calculation.provincialTax,
-          other_deductions: calculation.additionalTax,
+          other_deductions: Math.round((calculation.additionalTax + (calculation.otherDeductionsTotal ?? 0)) * 100) / 100,
           total_deductions: calculation.totalDeductions,
           net_pay: calculation.netPay,
           cpp_employer: calculation.cppEmployer + calculation.cpp2Employer,
@@ -273,6 +288,15 @@ export function usePayrollProcessing() {
           ytd_federal_tax: calculation.ytdFederalTax,
           ytd_provincial_tax: calculation.ytdProvincialTax,
           ...advanceColumns,
+          ...(ngProfile
+            ? {
+                earnings_breakdown: (calculation.earningsBreakdown ?? []).map((l) => ({
+                  key: l.key, label: l.label, pct_of_basic: l.pctOfBasic, pensionable: l.pensionable, amount: l.amount,
+                })),
+                ad_hoc_earnings: calculation.adHocEarnings?.length ? calculation.adHocEarnings : null,
+                deduction_details: calculation.otherDeductionLines?.length ? calculation.otherDeductionLines : null,
+              }
+            : {}),
         });
       }
 
@@ -287,11 +311,17 @@ export function usePayrollProcessing() {
       // Insert new pay stubs
       let insertedStubs: any[] = [];
       if (payStubsToInsert.length > 0) {
-        const { data: stubsData, error: stubsError } = await supabase
+        let { data: stubsData, error: stubsError } = await supabase
           .from('pay_stubs')
           .insert(payStubsToInsert)
           .select('id, employee_id, gross_pay');
-        
+        // Before the pay-structure migration runs, the breakdown columns don't exist yet:
+        // save the stubs without them (amounts and totals are unaffected).
+        if (stubsError && /earnings_breakdown|ad_hoc_earnings|deduction_details/.test(stubsError.message || '')) {
+          console.warn('Pay-structure columns missing (run the pay_structure migration):', stubsError.message);
+          const stripped = payStubsToInsert.map(({ earnings_breakdown: _e, ad_hoc_earnings: _a, deduction_details: _d, ...rest }) => rest);
+          ({ data: stubsData, error: stubsError } = await supabase.from('pay_stubs').insert(stripped).select('id, employee_id, gross_pay'));
+        }
         if (stubsError) throw stubsError;
         insertedStubs = stubsData ?? [];
       }

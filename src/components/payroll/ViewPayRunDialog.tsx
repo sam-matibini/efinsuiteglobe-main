@@ -1,3 +1,4 @@
+import { payslipDetailFromStub } from '@/lib/payroll/payslipLines';
 import { useQuery } from '@tanstack/react-query';
 import { applyPayslipYtd, fetchPayslipYtd } from '@/lib/payroll/payslipYtd';
 import { resolveCountryCode } from '@/lib/payroll/countryCode';
@@ -374,6 +375,7 @@ export function ViewPayRunDialog({ open, onOpenChange, payRun }: ViewPayRunDialo
     advanceOvertime: Number(stub.advance_overtime) || 0,
     advanceOtherEarnings: Number(stub.advance_other_earnings) || 0,
     advanceRecovery: Number(stub.advance_recovery) || 0,
+    ...payslipDetailFromStub(stub),
   });
 
   if (!payRun) return null;

@@ -26,11 +26,15 @@ import {
   type EmployeePayInfo,
   type PayStubCalculation,
 } from '@/lib/payrollCalculator';
+import { type NigeriaSalaryBasis } from '@/lib/payroll/nigeriaEarnings';
 import {
-  periodRegularPay,
-  splitNigeriaRegular,
-  type NigeriaSalaryBasis,
-} from '@/lib/payroll/nigeriaEarnings';
+  applyOtherDeductions,
+  cleanAdHocEarnings,
+  recurringDeductionLines,
+  splitByStructure,
+  STANDARD_NG_STRUCTURE,
+  structureMultiple,
+} from '@/lib/payroll/payStructure';
 
 export const NG_PENSION_EMPLOYEE_RATE = 0.08;
 export const NG_PENSION_EMPLOYER_RATE = 0.10;
@@ -104,11 +108,19 @@ export function calculateNigeriaPayStub(
   const generic = calculateEarnings(info);
 
   // Regular pay: salaried staff by salary basis; hourly staff from hours worked.
+  // "package": annual salary is total regular pay. "basic": annual salary is basic pay and
+  // regular pay is basic × the structure's multiple (2.0 for 100/50/30/20).
+  const structure = info.payStructure ?? STANDARD_NG_STRUCTURE;
   const regular = info.annualSalary && info.annualSalary > 0
-    ? periodRegularPay(info.annualSalary, periods, profile.salaryBasis)
+    ? (profile.salaryBasis === 'basic' ? (info.annualSalary / periods) * structureMultiple(structure) : info.annualSalary / periods)
     : generic.regularEarnings;
   const vacationPay = generic.vacationPay;
-  const parts = splitNigeriaRegular(regular);
+  const split = splitByStructure(regular, structure);
+  const amountOf = (key: string) => split.lines.find((l) => l.key === key)?.amount ?? 0;
+  const parts = { basic: split.basic, housing: amountOf('housing'), transport: amountOf('transport'), pensionable: split.pensionable };
+  const adHocList = cleanAdHocEarnings(info.adHocEarnings);
+  const adHocExtra = adHocList.reduce((sum, e) => sum + e.amount, 0);
+  const adHocPensionable = adHocList.filter((e) => e.pensionable).reduce((sum, e) => sum + e.amount, 0);
 
   const advanceOvertime = Math.max(0, info.advanceOvertime || 0);
   const advanceOther = Math.max(0, info.advanceOtherEarnings || 0);
@@ -117,10 +129,10 @@ export function calculateNigeriaPayStub(
     : info.hourlyRate && info.overtimeHours > 0 ? info.overtimeHours * info.hourlyRate * 1.5 : 0) + advanceOvertime;
   const incentive = info.commission || 0;
   const bonus = info.bonus || 0;
-  const other = (info.otherEarnings || 0) + advanceOther;
-  // Pensionable one-off pay (company policy, e.g. overtime advances): pension on it is
-  // deducted this period and is a tax relief on the one-off pay.
-  const pensionableExtra = info.cppExempt ? 0 : Math.max(0, Math.min(info.pensionableExtra || 0, overtime + bonus + incentive + other));
+  const other = (info.otherEarnings || 0) + advanceOther + adHocExtra;
+  // Pensionable one-off pay (company policy, e.g. overtime advances, or ad hoc earnings
+  // flagged pensionable): pension on it is deducted this period and relieves the one-off pay.
+  const pensionableExtra = info.cppExempt ? 0 : Math.max(0, Math.min((info.pensionableExtra || 0) + adHocPensionable, overtime + bonus + incentive + other));
   const extraPensionEE = pensionableExtra * NG_PENSION_EMPLOYEE_RATE;
   const adHoc = overtime + incentive + bonus + other;
 
@@ -132,6 +144,7 @@ export function calculateNigeriaPayStub(
     annualBasic: parts.basic * periods,
     annualHousing: parts.housing * periods,
     annualTransport: parts.transport * periods,
+    annualPensionable: parts.pensionable * periods,
     annualRent: profile.annualRent,
     annualLifeAssurance: profile.lifeAssurancePremium,
     payPeriodStart,
@@ -151,7 +164,14 @@ export function calculateNigeriaPayStub(
   const nsitf = grossPay * NG_NSITF_EMPLOYER_RATE;
   const additional = info.additionalTaxDeduction || 0;
 
-  const totalDeductions = r2(pensionEmployee) + r2(nhf) + r2(paye) + additional;
+  const statutoryDeductions = r2(pensionEmployee) + r2(nhf) + r2(paye) + additional;
+  // Other deductions (recurring, then this run's) come out of what is left after PAYE,
+  // pension and NHF; net pay never goes below zero.
+  const others = applyOtherDeductions(grossPay - statutoryDeductions, [
+    ...recurringDeductionLines(info.recurringDeductions ?? [], parts.basic),
+    ...(info.runDeductions ?? []).filter((d) => d.amount > 0),
+  ]);
+  const totalDeductions = statutoryDeductions + others.total;
   const totalEmployerCost = pensionEmployer + nsitf;
 
   return {
@@ -183,5 +203,11 @@ export function calculateNigeriaPayStub(
     ytdEi: r2(info.ytdEi + nhf),
     ytdFederalTax: r2(info.ytdFederalTax + paye),
     ytdProvincialTax: r2(info.ytdProvincialTax),
+
+    earningsBreakdown: split.lines,
+    adHocEarnings: adHocList,
+    otherDeductionLines: others.applied,
+    otherDeductionsTotal: others.total,
+    deductionShortfall: others.shortfall,
   };
 }

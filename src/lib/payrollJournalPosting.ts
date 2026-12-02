@@ -13,6 +13,10 @@ interface PayRunTotals {
   totalEmployerEi: number;
   /** Advances already paid to employees, deducted from net pay in this run. */
   totalAdvanceRecovery: number;
+  /** Other deductions owed back by employees (salary advance, OT recovery, staff loan). */
+  totalDeductionsRecoverable: number;
+  /** Other deductions held for third parties (cooperative, union dues, fines, other). */
+  totalDeductionsPayable: number;
 }
 
 interface PayrollAccount {
@@ -31,6 +35,7 @@ type PayrollAccounts = {
   incomeTaxPayable?: PayrollAccount;
   cash?: PayrollAccount;
   staffAdvances?: PayrollAccount;
+  otherDeductionsPayable?: PayrollAccount;
 };
 
 /**
@@ -141,6 +146,11 @@ export async function findPayrollAccounts(organizationId: string): Promise<Payro
       namePatterns: ["staff advance", "employee advance", "salary advance", "advances to staff", "advance to employees"],
       accountTypes: ["asset"],
     }),
+    otherDeductionsPayable: find({
+      preferredNames: ["payroll deductions payable", "other deductions payable", "salary deductions payable", "staff deductions payable"],
+      namePatterns: ["deductions payable", "cooperative payable", "union dues payable", "payroll liabilities"],
+      accountTypes: ["liability"],
+    }),
     cash: find({
       codePrefixes: ["1-01-101-0001", "1-01-100-0001"],
       preferredNames: ["operating bank"],
@@ -163,10 +173,12 @@ const fromCents = (n: number): number => n / 100;
 async function getPayRunTotals(payRunId: string): Promise<PayRunTotals> {
   const base = "gross_pay, cpp_contribution, ei_premium, federal_tax, provincial_tax, other_deductions, net_pay, cpp_employer, ei_employer";
   // advance_recovery arrives with the payroll_advances migration; fall back if it isn't there yet.
-  const withAdvances = await supabase.from("pay_stubs").select(`${base}, advance_recovery`).eq("pay_run_id", payRunId);
-  let stubs = withAdvances.data;
-  if (withAdvances.error) {
-    ({ data: stubs } = await supabase.from("pay_stubs").select(base).eq("pay_run_id", payRunId) as unknown as { data: typeof stubs });
+  // deduction_details arrives with the pay_structure migration; fall back step by step.
+  type StubRow = Record<string, unknown> & { deduction_details?: { type?: string; amount?: number }[] | null };
+  let stubs: StubRow[] | null = null;
+  for (const cols of [`${base}, advance_recovery, deduction_details`, `${base}, advance_recovery`, base]) {
+    const res = await supabase.from("pay_stubs").select(cols).eq("pay_run_id", payRunId);
+    if (!res.error) { stubs = res.data as unknown as StubRow[]; break; }
   }
 
   if (!stubs || stubs.length === 0) {
@@ -181,22 +193,33 @@ async function getPayRunTotals(payRunId: string): Promise<PayRunTotals> {
       totalEmployerCpp: 0,
       totalEmployerEi: 0,
       totalAdvanceRecovery: 0,
+      totalDeductionsRecoverable: 0,
+      totalDeductionsPayable: 0,
     };
   }
+  const RECOVERABLE = new Set(["salary_advance", "overtime", "loan"]);
 
   // Use integer cents to prevent floating-point errors during aggregation
-  const totalsInCents = stubs.reduce(
+  const v = (x: unknown) => Number(x) || 0;
+  const totalsInCents = stubs.reduce<Record<
+    | 'totalGrossCents' | 'totalCppCents' | 'totalEiCents' | 'totalFederalTaxCents' | 'totalProvincialTaxCents'
+    | 'totalOtherDeductionsCents' | 'totalNetCents' | 'totalEmployerCppCents' | 'totalEmployerEiCents'
+    | 'totalAdvanceRecoveryCents' | 'totalDeductionsRecoverableCents' | 'totalDeductionsPayableCents', number>>(
     (acc, s) => {
-      acc.totalGrossCents += toCents(s.gross_pay || 0);
-      acc.totalCppCents += toCents(s.cpp_contribution || 0);
-      acc.totalEiCents += toCents(s.ei_premium || 0);
-      acc.totalFederalTaxCents += toCents(s.federal_tax || 0);
-      acc.totalProvincialTaxCents += toCents(s.provincial_tax || 0);
-      acc.totalOtherDeductionsCents += toCents(s.other_deductions || 0);
-      acc.totalNetCents += toCents(s.net_pay || 0);
-      acc.totalEmployerCppCents += toCents(s.cpp_employer || 0);
-      acc.totalEmployerEiCents += toCents(s.ei_employer || 0);
-      acc.totalAdvanceRecoveryCents += toCents((s as { advance_recovery?: number | null }).advance_recovery || 0);
+      acc.totalGrossCents += toCents(v(s.gross_pay));
+      acc.totalCppCents += toCents(v(s.cpp_contribution));
+      acc.totalEiCents += toCents(v(s.ei_premium));
+      acc.totalFederalTaxCents += toCents(v(s.federal_tax));
+      acc.totalProvincialTaxCents += toCents(v(s.provincial_tax));
+      acc.totalOtherDeductionsCents += toCents(v(s.other_deductions));
+      acc.totalNetCents += toCents(v(s.net_pay));
+      acc.totalEmployerCppCents += toCents(v(s.cpp_employer));
+      acc.totalEmployerEiCents += toCents(v(s.ei_employer));
+      acc.totalAdvanceRecoveryCents += toCents(v(s.advance_recovery));
+      for (const d of Array.isArray(s.deduction_details) ? s.deduction_details : []) {
+        if (RECOVERABLE.has(String(d?.type))) acc.totalDeductionsRecoverableCents += toCents(v(d?.amount));
+        else acc.totalDeductionsPayableCents += toCents(v(d?.amount));
+      }
       return acc;
     },
     {
@@ -210,6 +233,8 @@ async function getPayRunTotals(payRunId: string): Promise<PayRunTotals> {
       totalEmployerCppCents: 0,
       totalEmployerEiCents: 0,
       totalAdvanceRecoveryCents: 0,
+      totalDeductionsRecoverableCents: 0,
+      totalDeductionsPayableCents: 0,
     }
   );
 
@@ -225,6 +250,8 @@ async function getPayRunTotals(payRunId: string): Promise<PayRunTotals> {
     totalEmployerCpp: fromCents(totalsInCents.totalEmployerCppCents),
     totalEmployerEi: fromCents(totalsInCents.totalEmployerEiCents),
     totalAdvanceRecovery: fromCents(totalsInCents.totalAdvanceRecoveryCents),
+    totalDeductionsRecoverable: fromCents(totalsInCents.totalDeductionsRecoverableCents),
+    totalDeductionsPayable: fromCents(totalsInCents.totalDeductionsPayableCents),
   };
 }
 
@@ -377,6 +404,34 @@ export async function postPayrollJournalEntries(
       credit: totals.totalAdvanceRecovery,
       memo: accounts.staffAdvances ? "Advances already paid to employees, recovered" : "Advances already paid (expensed when paid), recovered",
       ...baseDimensions,
+    });
+  }
+
+  // CR Other deductions taken from net pay. Salary advance, OT recovery and staff loan
+  // repayments clear what employees owe (staff advances account); cooperative, union dues,
+  // fines and other items are held for the third party (deductions payable). Whatever else is
+  // in other_deductions is additional income tax withheld at the employee's request.
+  if (totals.totalDeductionsRecoverable > 0) {
+    const account = accounts.staffAdvances || accounts.otherDeductionsPayable || accounts.wagesPayable;
+    if (account) accrualLines.push({
+      account_id: account.id, debit: 0, credit: totals.totalDeductionsRecoverable,
+      memo: "Salary advance, OT and staff loan deductions", ...baseDimensions,
+    });
+  }
+  if (totals.totalDeductionsPayable > 0) {
+    const account = accounts.otherDeductionsPayable || accounts.wagesPayable;
+    if (account) accrualLines.push({
+      account_id: account.id, debit: 0, credit: totals.totalDeductionsPayable,
+      memo: "Other payroll deductions payable (cooperative, union dues, fines, other)", ...baseDimensions,
+    });
+  }
+  const additionalTaxWithheld = fromCents(
+    toCents(totals.totalOtherDeductions) - toCents(totals.totalDeductionsRecoverable) - toCents(totals.totalDeductionsPayable),
+  );
+  if (additionalTaxWithheld > 0 && accounts.incomeTaxPayable) {
+    accrualLines.push({
+      account_id: accounts.incomeTaxPayable.id, debit: 0, credit: additionalTaxWithheld,
+      memo: "Additional income tax withheld", ...baseDimensions,
     });
   }
 

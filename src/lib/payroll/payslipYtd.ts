@@ -8,6 +8,8 @@
  * YTD figure on the slip comes from one consistent source.
  */
 import { supabase } from '@/integrations/supabase/client';
+import { payslipDetailFromStub, type PayslipStructureLine } from '@/lib/payroll/payslipLines';
+import { splitByStructure, STANDARD_NG_STRUCTURE } from '@/lib/payroll/payStructure';
 
 export interface PayslipYtd {
   regularEarnings: number;
@@ -29,6 +31,12 @@ export interface PayslipYtd {
   advanceOvertime: number;
   advanceOtherEarnings: number;
   advanceRecovery: number;
+  /** Structure lines by key; stubs without a stored breakdown use the standard 100/50/30/20 split. */
+  structure: Record<string, PayslipStructureLine>;
+  /** Ad hoc earnings by label. */
+  adHoc: Record<string, number>;
+  /** Other deductions by label. */
+  deductionDetails: Record<string, number>;
 }
 
 /** The pay_stubs columns needed (snake_case, as stored). */
@@ -52,6 +60,9 @@ export interface YtdStubRow {
   advance_overtime?: number | null;
   advance_other_earnings?: number | null;
   advance_recovery?: number | null;
+  earnings_breakdown?: unknown;
+  ad_hoc_earnings?: unknown;
+  deduction_details?: unknown;
 }
 
 export const YTD_STUB_COLUMNS =
@@ -65,7 +76,9 @@ export function sumPayslipYtd(rows: YtdStubRow[]): PayslipYtd {
     regularEarnings: 0, overtimeEarnings: 0, vacationPay: 0, bonus: 0, commission: 0, otherEarnings: 0, grossPay: 0,
     cppContribution: 0, eiPremium: 0, federalTax: 0, provincialTax: 0, otherDeductions: 0, totalDeductions: 0, netPay: 0,
     employerPension: 0, employerSocial: 0, advanceOvertime: 0, advanceOtherEarnings: 0, advanceRecovery: 0,
+    structure: {}, adHoc: {}, deductionDetails: {},
   };
+  const add = (map: Record<string, number>, k: string, v: number) => { map[k] = r2((map[k] ?? 0) + v); };
   for (const s of rows) {
     t.regularEarnings += n(s.regular_earnings);
     t.overtimeEarnings += n(s.overtime_earnings);
@@ -86,8 +99,19 @@ export function sumPayslipYtd(rows: YtdStubRow[]): PayslipYtd {
     t.advanceOvertime += n(s.advance_overtime);
     t.advanceOtherEarnings += n(s.advance_other_earnings);
     t.advanceRecovery += n(s.advance_recovery);
+    const detail = payslipDetailFromStub(s);
+    const lines = detail.earningsBreakdown ?? splitByStructure(n(s.regular_earnings), STANDARD_NG_STRUCTURE).lines;
+    for (const l of lines) {
+      const prev = t.structure[l.key];
+      t.structure[l.key] = { key: l.key, label: l.label, pctOfBasic: l.pctOfBasic, amount: r2((prev?.amount ?? 0) + l.amount) };
+    }
+    for (const e of detail.adHocEarnings ?? []) add(t.adHoc, e.label, e.amount);
+    for (const d of detail.deductionDetails ?? []) add(t.deductionDetails, d.label, d.amount);
   }
-  (Object.keys(t) as (keyof PayslipYtd)[]).forEach((k) => (t[k] = r2(t[k])));
+  for (const k of Object.keys(t) as (keyof PayslipYtd)[]) {
+    const v = t[k];
+    if (typeof v === 'number') (t as unknown as Record<string, number>)[k] = r2(v);
+  }
   return t;
 }
 
@@ -120,7 +144,10 @@ export function applyPayslipYtd<T extends object>(data: T, ytd: PayslipYtd | und
       otherEarnings: ytd.otherEarnings,
       advanceOvertime: ytd.advanceOvertime,
       advanceOtherEarnings: ytd.advanceOtherEarnings,
+      structure: ytd.structure,
+      adHoc: ytd.adHoc,
     },
+    ytdDeductionDetails: ytd.deductionDetails,
     ytdGross: ytd.grossPay,
     ytdCpp: ytd.cppContribution,
     ytdEi: ytd.eiPremium,
