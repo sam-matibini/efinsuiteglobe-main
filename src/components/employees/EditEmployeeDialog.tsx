@@ -1,4 +1,5 @@
-import { periodRegularPay, splitNigeriaRegular } from '@/lib/payroll/nigeriaEarnings';
+import { companyPayStructure, employeePayStructure, resolvePayStructure, splitByStructure, STANDARD_NG_STRUCTURE, structureLineLabel, structureMultiple, type EmployeePayStructure } from '@/lib/payroll/payStructure';
+import { NigeriaPayStructureEditor } from './NigeriaPayStructureEditor';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -135,6 +136,9 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
   });
 
   const [compStructure, setCompStructure] = useState<CompensationStructure | null>(null);
+  // Nigeria: earnings as % of basic (company default or employee override) + recurring deductions.
+  const [ngStructure, setNgStructure] = useState<EmployeePayStructure>({ basis: 'pct_of_basic', deductions: [] });
+  const payrollPolicy = (organization as { payroll_policy?: unknown } | null)?.payroll_policy;
 
   useEffect(() => {
     if (employee && open) {
@@ -173,6 +177,16 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
       setCompStructure(existingComp && existingComp.items?.length
         ? existingComp
         : getDefaultCompensationStructure(countryCode));
+      {
+        // Older saves (% of annual salary) become a custom structure only if they differ
+        // from the company's, so employees keep following the company default.
+        const parsed = employeePayStructure((employee as { compensation_structure?: unknown }).compensation_structure);
+        const base = companyPayStructure(payrollPolicy) ?? STANDARD_NG_STRUCTURE;
+        const sig = (l: { key: string; pctOfBasic: number }[]) => l.map((x) => `${x.key}:${x.pctOfBasic}`).join('|');
+        const legacyDiffers = !parsed.overrideEarnings && !!parsed.earnings && sig(parsed.earnings) !== sig(base.earnings)
+          && !((employee as { compensation_structure?: { basis?: string } }).compensation_structure?.basis);
+        setNgStructure(legacyDiffers ? { ...parsed, overrideEarnings: true } : parsed);
+      }
       setActiveTab('personal');
       {
         const sp = ((employee as { statutory_profile?: unknown }).statutory_profile ?? {}) as Record<string, unknown>;
@@ -297,7 +311,7 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
         status: formData.status as any,
         cpp_exempt: formData.cpp_exempt,
         ei_exempt: formData.ei_exempt,
-        compensation_structure: compStructure as any,
+        compensation_structure: (countryCode === 'NG' ? ngStructure : compStructure) as any,
       };
       if (countryCode === 'NG') {
         const existing = ((employee as { statutory_profile?: unknown }).statutory_profile ?? {}) as Record<string, unknown>;
@@ -699,22 +713,41 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
           <TabsContent value="compensation" className="space-y-4 mt-4">
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Hourly Rate ($)</Label>
+                <Label>Hourly Rate ({countryCode === 'NG' ? '₦' : '$'})</Label>
                 <Input type="number" step="0.01" value={formData.hourly_rate} onChange={e => setFormData({ ...formData, hourly_rate: e.target.value })} placeholder="0.00" />
               </div>
               <div className="space-y-2">
-                <Label>Annual Salary ($)</Label>
+                <Label>Annual Salary ({countryCode === 'NG' ? '₦' : '$'})</Label>
                 <Input type="number" step="0.01" value={formData.annual_salary} onChange={e => setFormData({ ...formData, annual_salary: e.target.value })} placeholder="0.00" />
               </div>
             </div>
             <p className="text-xs text-muted-foreground">Set either hourly rate or annual salary (or both if applicable).</p>
 
-            <CompensationStructureEditor
-              value={compStructure}
-              onChange={setCompStructure}
-              annualSalary={parseFloat(formData.annual_salary) || 0}
-              countryCode={countryCode}
-            />
+            {countryCode === 'NG' ? (
+              <NigeriaPayStructureEditor
+                value={ngStructure}
+                onChange={setNgStructure}
+                payrollPolicy={payrollPolicy}
+                companyName={(organization as { legal_name?: string | null; name?: string } | null)?.legal_name || organization?.name}
+                annualSalary={parseFloat(formData.annual_salary) || 0}
+                payFrequency={formData.pay_frequency}
+                profile={{
+                  salaryBasis: ngTax.salary_basis,
+                  annualRent: parseFloat(ngTax.annual_rent.replace(/[₦,\s]/g, '')) || undefined,
+                  lifeAssurancePremium: parseFloat(ngTax.life_assurance_premium.replace(/[₦,\s]/g, '')) || undefined,
+                  nhfOptIn: ngTax.nhf_opt_in,
+                }}
+                pensionExempt={formData.cpp_exempt}
+                nhfExempt={formData.ei_exempt}
+              />
+            ) : (
+              <CompensationStructureEditor
+                value={compStructure}
+                onChange={setCompStructure}
+                annualSalary={parseFloat(formData.annual_salary) || 0}
+                countryCode={countryCode}
+              />
+            )}
 
 
             {/* Deduction Exemptions — country-aware */}
@@ -768,7 +801,8 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
             {countryCode === 'NG' && (() => {
               const periods = formData.pay_frequency === 'weekly' ? 52 : formData.pay_frequency === 'bi_weekly' ? 26 : formData.pay_frequency === 'semi_monthly' ? 24 : 12;
               const salary = parseFloat(formData.annual_salary) || 0;
-              const parts = splitNigeriaRegular(periodRegularPay(salary, periods, ngTax.salary_basis));
+              const structure = resolvePayStructure(ngStructure, payrollPolicy).structure;
+              const parts = splitByStructure(ngTax.salary_basis === 'basic' ? (salary / periods) * structureMultiple(structure) : salary / periods, structure);
               const rent = parseFloat(ngTax.annual_rent.replace(/[₦,\s]/g, '')) || 0;
               const relief = Math.min(rent * 0.2, 500_000);
               const ngn = (n: number) => new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN' }).format(n);
@@ -781,19 +815,18 @@ export default function EditEmployeeDialog({ open, onOpenChange, employee }: Edi
                       <Select value={ngTax.salary_basis} onValueChange={(v) => setNgTax({ ...ngTax, salary_basis: v as 'package' | 'basic' })}>
                         <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="package">Total regular pay (basic + housing + transport + utility)</SelectItem>
+                          <SelectItem value="package">Total regular pay (basic + all allowances in the structure)</SelectItem>
                           <SelectItem value="basic">Basic pay only</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
                     {salary > 0 && (
                       <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm rounded-md bg-muted/40 p-3">
-                        <span className="text-muted-foreground">Basic</span><span className="text-right font-mono">{ngn(parts.basic)}</span>
-                        <span className="text-muted-foreground">Housing (50% of basic)</span><span className="text-right font-mono">{ngn(parts.housing)}</span>
-                        <span className="text-muted-foreground">Transport (30% of basic)</span><span className="text-right font-mono">{ngn(parts.transport)}</span>
-                        <span className="text-muted-foreground">Utility/other (20% of basic)</span><span className="text-right font-mono">{ngn(parts.utility)}</span>
+                        {parts.lines.map((l) => (
+                          <span key={l.key} className="contents"><span className="text-muted-foreground">{structureLineLabel(l)}</span><span className="text-right font-mono">{ngn(l.amount)}</span></span>
+                        ))}
                         <span className="font-medium">Regular pay per period</span><span className="text-right font-mono font-medium">{ngn(parts.total)}</span>
-                        <span className="text-muted-foreground">Pensionable (basic + housing + transport)</span><span className="text-right font-mono">{ngn(parts.pensionable)}</span>
+                        <span className="text-muted-foreground">Pensionable pay</span><span className="text-right font-mono">{ngn(parts.pensionable)}</span>
                       </div>
                     )}
                   </Card>

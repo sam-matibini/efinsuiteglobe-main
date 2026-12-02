@@ -62,6 +62,10 @@ export interface NgReportStub {
   advance_overtime?: number | null;
   advance_other_earnings?: number | null;
   advance_recovery?: number | null;
+  /** Regular pay split over the structure (pay_structure migration). */
+  earnings_breakdown?: unknown;
+  ad_hoc_earnings?: unknown;
+  deduction_details?: unknown;
   net_pay: number;
 }
 
@@ -130,7 +134,7 @@ export const NG_REPORT_GROUPS: { id: NgReportGroup; label: string; description: 
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-const n = (v: number | null | undefined) => Number(v) || 0;
+const n = (v: unknown) => Number(v) || 0;
 export const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : v == null ? '' : String(v));
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -184,9 +188,26 @@ function profile(e?: NgReportEmployee) {
 
 const fullName = (e?: NgReportEmployee, id?: string) => (e ? `${e.last_name}, ${e.first_name}` : `Unknown (${id})`);
 
+/**
+ * Basic / housing / transport / utility for a slip. Uses the structure stored on the stub;
+ * any line beyond the four standard ones is reported under utility/other. Older stubs use
+ * the standard 100/50/30/20 split.
+ */
+function stubRegularParts(s: NgReportStub) {
+  const stored = Array.isArray(s.earnings_breakdown) ? (s.earnings_breakdown as Array<{ key?: string; amount?: number; pensionable?: boolean }>) : [];
+  if (!stored.length) return splitNigeriaRegular(n(s.regular_earnings));
+  const amt = (k: string) => r2(stored.filter((l) => l.key === k).reduce((sum, l) => sum + n(l.amount), 0));
+  const total = r2(stored.reduce((sum, l) => sum + n(l.amount), 0));
+  const basic = amt('basic');
+  const housing = amt('housing');
+  const transport = amt('transport');
+  const pensionable = r2(Math.max(basic + housing + transport, stored.filter((l) => l.pensionable).reduce((sum, l) => sum + n(l.amount), 0)));
+  return { basic, housing, transport, utility: r2(total - basic - housing - transport), pensionable, total };
+}
+
 /** Per-slip figures in report terms. */
 function slip(s: NgReportStub) {
-  const parts = splitNigeriaRegular(n(s.regular_earnings));
+  const parts = stubRegularParts(s);
   const incentive = n(s.commission);
   const overtime = n(s.overtime_earnings);
   const bonus = n(s.bonus);

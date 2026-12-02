@@ -1,6 +1,15 @@
 /** Period amounts for the Nigerian pay-run screen (shared with the dialog's totals). */
 import { getPayPeriodsPerYear, type PayFrequency } from '@/lib/payrollCalculator';
-import { periodRegularPay, resolveAdHoc, splitNigeriaRegular, type AdHocInput } from '@/lib/payroll/nigeriaEarnings';
+import { resolveAdHoc, type AdHocInput } from '@/lib/payroll/nigeriaEarnings';
+import {
+  deductionTypeLabel,
+  resolvePayStructure,
+  splitByStructure,
+  structureMultiple,
+  type AdHocEarning,
+  type OtherDeduction,
+  type OtherDeductionType,
+} from '@/lib/payroll/payStructure';
 import { calculateNigeriaPayStub, nigeriaProfileFromStatutory } from '@/lib/payroll/nigeriaPayStub';
 import { allocateRecovery, type AdvancePlan } from '@/lib/payroll/payrollAdvances';
 
@@ -13,6 +22,7 @@ export interface NigeriaPayRunEmployee {
   annual_salary: number | null;
   hourly_rate: number | null;
   statutory_profile?: unknown;
+  compensation_structure?: unknown;
   cpp_exempt?: boolean | null;
   ei_exempt?: boolean | null;
 }
@@ -23,6 +33,24 @@ export interface NigeriaAdHocEntry {
   incentive?: AdHocInput;
   overtime?: AdHocInput;
   bonusAdHoc?: AdHocInput;
+  /** Other ad hoc earnings on this run: taxable, pensionable when flagged. */
+  extraEarnings?: RunEarningInput[];
+  /** Deductions on this run: salary advance, OT recovery, loan, cooperative, … */
+  deductions?: RunDeductionInput[];
+}
+
+export interface RunEarningInput {
+  id: string;
+  label: string;
+  input: AdHocInput;
+  pensionable: boolean;
+}
+
+export interface RunDeductionInput {
+  id: string;
+  type: OtherDeductionType;
+  label?: string;
+  input: AdHocInput;
 }
 
 export type AdHocField = 'incentive' | 'overtime' | 'bonusAdHoc';
@@ -33,16 +61,28 @@ export function nigeriaEntryAmounts(
   entry: NigeriaAdHocEntry,
   payPeriodEnd: string,
   advances?: { plan: AdvancePlan; overtimePensionable: boolean },
+  /** organizations.payroll_policy (company pay structure). */
+  payrollPolicy?: unknown,
 ) {
   const periods = getPayPeriodsPerYear((employee.pay_frequency || 'monthly') as PayFrequency);
   const profile = nigeriaProfileFromStatutory(employee.statutory_profile);
+  const resolved = resolvePayStructure(employee.compensation_structure, payrollPolicy);
   const regular = employee.annual_salary
-    ? periodRegularPay(employee.annual_salary, periods, profile.salaryBasis)
+    ? (profile.salaryBasis === 'basic'
+      ? (employee.annual_salary / periods) * structureMultiple(resolved.structure)
+      : employee.annual_salary / periods)
     : (employee.hourly_rate || 0) * (entry.regularHours || 0);
-  const parts = splitNigeriaRegular(regular);
+  const split = splitByStructure(regular, resolved.structure);
+  const parts = { basic: split.basic, total: split.total, lines: split.lines };
   const incentive = resolveAdHoc(entry.incentive, parts.basic);
   const overtime = resolveAdHoc(entry.overtime, parts.basic);
   const bonus = resolveAdHoc(entry.bonusAdHoc, parts.basic);
+  const adHocEarnings: AdHocEarning[] = (entry.extraEarnings ?? [])
+    .map((e) => ({ label: e.label.trim() || 'Other Earning', amount: resolveAdHoc(e.input, parts.basic), pensionable: e.pensionable }))
+    .filter((e) => e.amount > 0);
+  const runDeductions: OtherDeduction[] = (entry.deductions ?? [])
+    .map((d) => ({ type: d.type, label: d.label?.trim() || deductionTypeLabel(d.type), amount: resolveAdHoc(d.input, parts.basic) }))
+    .filter((d) => d.amount > 0);
 
   const estimate = calculateNigeriaPayStub(
     {
@@ -62,6 +102,10 @@ export function nigeriaEntryAmounts(
       advanceOvertime: advances?.plan.overtime ?? 0,
       advanceOtherEarnings: advances?.plan.otherEarnings ?? 0,
       pensionableExtra: advances?.overtimePensionable ? advances.plan.overtime : 0,
+      payStructure: resolved.structure,
+      recurringDeductions: resolved.deductions,
+      adHocEarnings,
+      runDeductions,
       td1FederalClaim: 0,
       td1ProvincialClaim: 0,
       additionalTaxDeduction: 0,
@@ -77,6 +121,6 @@ export function nigeriaEntryAmounts(
     payPeriodEnd,
   );
   const recovery = advances ? allocateRecovery(advances.plan, estimate.netPay).total : 0;
-  return { parts, incentive, overtime, bonus, estimate, advanceEarnings: (advances?.plan.overtime ?? 0) + (advances?.plan.otherEarnings ?? 0), recovery, netAfterAdvances: Math.round((estimate.netPay - recovery) * 100) / 100 };
+  return { parts, structureSource: resolved.source, adHocEarnings, runDeductions, incentive, overtime, bonus, estimate, advanceEarnings: (advances?.plan.overtime ?? 0) + (advances?.plan.otherEarnings ?? 0), recovery, netAfterAdvances: Math.round((estimate.netPay - recovery) * 100) / 100 };
 }
 

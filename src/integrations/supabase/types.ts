@@ -16485,10 +16485,13 @@ export type Database = {
       }
       pay_stubs: {
         Row: {
+          ad_hoc_earnings: Json | null
           advance_details: Json
           advance_other_earnings: number
           advance_overtime: number
           advance_recovery: number
+          deduction_details: Json | null
+          earnings_breakdown: Json | null
           bonus: number | null
           commission: number | null
           cpp_contribution: number | null
@@ -16533,10 +16536,13 @@ export type Database = {
           ytd_provincial_tax: number | null
         }
         Insert: {
+          ad_hoc_earnings?: Json | null
           advance_details?: Json
           advance_other_earnings?: number
           advance_overtime?: number
           advance_recovery?: number
+          deduction_details?: Json | null
+          earnings_breakdown?: Json | null
           bonus?: number | null
           commission?: number | null
           cpp_contribution?: number | null
@@ -16581,10 +16587,13 @@ export type Database = {
           ytd_provincial_tax?: number | null
         }
         Update: {
+          ad_hoc_earnings?: Json | null
           advance_details?: Json
           advance_other_earnings?: number
           advance_overtime?: number
           advance_recovery?: number
+          deduction_details?: Json | null
+          earnings_breakdown?: Json | null
           bonus?: number | null
           commission?: number | null
           cpp_contribution?: number | null

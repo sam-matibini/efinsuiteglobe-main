@@ -79,6 +79,12 @@ export interface PayStubData {
   advanceRecovery?: number;
   ytdAdvanceRecovery?: number;
 
+  // Pay structure detail (see lib/payroll/payStructure)
+  earningsBreakdown?: PayslipAmounts['earningsBreakdown'];
+  adHocEarnings?: PayslipAmounts['adHocEarnings'];
+  deductionDetails?: PayslipAmounts['deductionDetails'];
+  ytdDeductionDetails?: PayslipAmounts['ytdDeductionDetails'];
+
   // Company Info
   companyName?: string;
   companyAddressLine1?: string;

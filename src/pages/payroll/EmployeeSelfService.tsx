@@ -1,3 +1,4 @@
+import { payslipDetailFromStub } from '@/lib/payroll/payslipLines';
 import { useState } from 'react';
 import {
   User,
@@ -157,6 +158,7 @@ export default function EmployeeSelfService() {
       advanceOvertime: Number(stub.advance_overtime) || 0,
       advanceOtherEarnings: Number(stub.advance_other_earnings) || 0,
       advanceRecovery: Number(stub.advance_recovery) || 0,
+      ...payslipDetailFromStub(stub),
 
       companyName: org?.legal_name || org?.name || undefined,
       companyAddressLine1: stub.employer_mailing_address_line1 || org?.address_line1 || undefined,

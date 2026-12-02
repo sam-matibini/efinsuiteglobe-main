@@ -28,7 +28,9 @@ import { getCountryLocalization } from '@/data/countryLocalizations';
 import { getLocaleForCountry } from '@/lib/localizedCurrencyFormatter';
 import { usePayrollLocalization } from '@/hooks/usePayrollLocalization';
 import { NigeriaPayRunInputs } from '@/components/payroll/NigeriaPayRunInputs';
-import { nigeriaEntryAmounts, type AdHocField } from '@/lib/payroll/nigeriaPayRunAmounts';
+import { PayRunTableToolbar, SortableHead } from '@/components/payroll/PayRunTableControls';
+import { DEFAULT_VIEW, departmentsOf, filterAndSortRows, type PayRunViewState } from '@/lib/payroll/payRunTableView';
+import { nigeriaEntryAmounts as nigeriaEntryAmountsFor, type AdHocField, type RunDeductionInput, type RunEarningInput } from '@/lib/payroll/nigeriaPayRunAmounts';
 import type { AdHocInput } from '@/lib/payroll/nigeriaEarnings';
 import { useQuery } from '@tanstack/react-query';
 import { advanceStatuses, payrollPolicyFrom, planAdvancesForRun, type AdvancePlan, type AdvanceRecovery, type PayrollAdvance } from '@/lib/payroll/payrollAdvances';
@@ -43,6 +45,7 @@ interface Employee {
   annual_salary: number | null;
   hourly_rate: number | null;
   statutory_profile?: unknown;
+  compensation_structure?: unknown;
   cpp_exempt?: boolean | null;
   ei_exempt?: boolean | null;
 }
@@ -71,6 +74,8 @@ interface TimesheetEntry {
   incentive?: AdHocInput;
   overtime?: AdHocInput;
   bonusAdHoc?: AdHocInput;
+  extraEarnings?: RunEarningInput[];
+  deductions?: RunDeductionInput[];
 }
 
 interface TimesheetEntryDialogProps {
@@ -137,6 +142,9 @@ export function TimesheetEntryDialog({
       outstanding: plans.reduce((s, p) => s + p.items.reduce((x, i) => x + i.outstanding, 0), 0),
     };
   }, [advancePlans]);
+  // Company pay structure (organizations.payroll_policy.pay_structure) drives the split.
+  const nigeriaEntryAmounts = (...args: Parameters<typeof nigeriaEntryAmountsFor>) =>
+    nigeriaEntryAmountsFor(args[0], args[1], args[2], args[3], (organization as { payroll_policy?: unknown } | null)?.payroll_policy);
   const ngAdvances = (empId: string) => {
     const plan = advancePlans?.get(empId);
     return plan ? { plan, overtimePensionable: advancePolicy.overtimeAdvancePensionable } : undefined;
@@ -242,6 +250,10 @@ export function TimesheetEntryDialog({
     setTimesheets(prev => ({ ...prev, [employeeId]: { ...prev[employeeId], [field]: value } }));
   };
 
+  const updateAdjustments = (employeeId: string, next: { extraEarnings: RunEarningInput[]; deductions: RunDeductionInput[] }) => {
+    setTimesheets(prev => ({ ...prev, [employeeId]: { ...prev[employeeId], ...next } }));
+  };
+
   const calculateGrossPay = (employee: Employee, entry: TimesheetEntry): number => {
     if (isNg) return nigeriaEntryAmounts(employee, entry, payPeriodEndStr, ngAdvances(employee.id)).estimate.grossPay;
     if (employee.annual_salary) {
@@ -302,6 +314,8 @@ export function TimesheetEntryDialog({
             commission: ng.incentive, // stored as incentive on Nigerian slips
             otherEarnings: 0,
             overtimeAmount: ng.overtime,
+            adHocEarnings: ng.adHocEarnings,
+            deductions: ng.runDeductions,
           };
         }
         return {
@@ -336,19 +350,46 @@ export function TimesheetEntryDialog({
 
   const approvedCount = Object.values(timesheets).filter(t => t.hasApprovedTimesheet).length;
 
-  const selectAll = (checked: boolean) => {
+  /** Select or clear every employee, or only those given (the rows currently shown). */
+  const selectAll = (checked: boolean, ids?: string[]) => {
     setTimesheets(prev => {
       const updated = { ...prev };
-      Object.keys(updated).forEach(id => {
-        updated[id] = { ...updated[id], selected: checked };
+      (ids ?? Object.keys(updated)).forEach(id => {
+        if (updated[id]) updated[id] = { ...updated[id], selected: checked };
       });
       return updated;
     });
   };
 
+  // Search / filter / sort for the hours-based table (the Nigerian table keeps its own).
+  const [view, setView] = useState<PayRunViewState>(DEFAULT_VIEW);
+  const genericRows = useMemo(() => employees.flatMap((employee) => {
+    const entry = timesheets[employee.id];
+    if (!entry) return [];
+    const gross = calculateGrossPay(employee, entry);
+    return [{
+      id: employee.id,
+      name: `${employee.first_name} ${employee.last_name}`,
+      number: employee.employee_number || '',
+      department: (employee as { department?: string | null }).department ?? null,
+      selected: entry.selected,
+      values: {
+        regularHours: entry.regularHours, overtimeHours: entry.overtimeHours, vacationHours: entry.vacationHours,
+        sickHours: entry.sickHours, bonus: entry.bonus, gross,
+      },
+      flags: { zeroPay: gross <= 0, hasTimesheet: entry.hasApprovedTimesheet },
+      employee,
+      entry,
+      gross,
+    }];
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [employees, timesheets]);
+  const genericVisible = useMemo(() => filterAndSortRows(genericRows, view), [genericRows, view]);
+  const genericSort = { sort: view.sort, onSort: (sort: PayRunViewState['sort']) => setView({ ...view, sort }) };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={`${isNg ? 'sm:max-w-[1400px]' : 'sm:max-w-6xl'} max-h-[90vh] overflow-hidden flex flex-col`}>
+      <DialogContent className={`${isNg ? 'sm:max-w-[1520px]' : 'sm:max-w-6xl'} max-h-[90vh] overflow-hidden flex flex-col`}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Clock className="w-5 h-5" />
@@ -411,7 +452,7 @@ export function TimesheetEntryDialog({
         )}
 
         {/* Employee Timesheets Table */}
-        <div className="flex-1 overflow-auto border rounded-lg">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden border rounded-lg">
           {isLoading ? (
             <div className="flex items-center justify-center h-48">
               <p className="text-muted-foreground">Loading employees...</p>
@@ -431,35 +472,49 @@ export function TimesheetEntryDialog({
               onToggle={(id, sel) => updateTimesheet(id, 'selected', sel)}
               onToggleAll={selectAll}
               onAdHocChange={updateAdHoc}
+              onAdjustmentsChange={updateAdjustments}
+              payrollPolicy={(organization as { payroll_policy?: unknown } | null)?.payroll_policy}
               advances={advancePlans}
               overtimeAdvancePensionable={advancePolicy.overtimeAdvancePensionable}
             />
           ) : (
+            <>
+            <PayRunTableToolbar
+              value={view}
+              onChange={setView}
+              shown={genericVisible.length}
+              total={genericRows.length}
+              departments={departmentsOf(genericRows)}
+              payFilters={['with_pay', 'zero_pay', 'has_timesheet', 'no_timesheet']}
+            />
+            <div className="flex-1 min-h-0 overflow-auto">
             <Table>
               <TableHeader className="sticky top-0 bg-background z-10">
                 <TableRow>
                   <TableHead className="w-10">
                     <Checkbox
-                      checked={selectedCount === employees.length}
-                      onCheckedChange={(checked) => selectAll(!!checked)}
+                      checked={genericVisible.length > 0 && genericVisible.every((r) => r.selected) ? true : genericVisible.some((r) => r.selected) ? 'indeterminate' : false}
+                      onCheckedChange={(checked) => selectAll(checked === true, genericVisible.map((r) => r.id))}
+                      aria-label="Select shown employees"
                     />
                   </TableHead>
-                  <TableHead>Employee</TableHead>
+                  <SortableHead label="Employee" sortKey="name" {...genericSort} />
                   <TableHead>Type</TableHead>
-                  <TableHead className="text-center w-24">Regular Hrs</TableHead>
-                  <TableHead className="text-center w-24">OT Hrs</TableHead>
-                  <TableHead className="text-center w-24">Vacation</TableHead>
-                  <TableHead className="text-center w-24">Sick</TableHead>
-                  <TableHead className="text-center w-28">Bonus ($)</TableHead>
-                  <TableHead className="text-right w-28">Gross Pay</TableHead>
+                  <SortableHead label="Regular Hrs" sortKey="regularHours" numeric className="text-center w-24" {...genericSort} />
+                  <SortableHead label="OT Hrs" sortKey="overtimeHours" numeric className="text-center w-24" {...genericSort} />
+                  <SortableHead label="Vacation" sortKey="vacationHours" numeric className="text-center w-24" {...genericSort} />
+                  <SortableHead label="Sick" sortKey="sickHours" numeric className="text-center w-24" {...genericSort} />
+                  <SortableHead label="Bonus ($)" sortKey="bonus" numeric className="text-center w-28" {...genericSort} />
+                  <SortableHead label="Gross Pay" sortKey="gross" numeric className="text-right w-28" {...genericSort} />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {employees.map((employee) => {
-                  const entry = timesheets[employee.id];
-                  if (!entry) return null;
-                  
-                  const grossPay = calculateGrossPay(employee, entry);
+                {genericVisible.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={9} className="py-10 text-center text-sm text-muted-foreground">No employees match the search or filters.</TableCell>
+                  </TableRow>
+                )}
+                {genericVisible.map(({ employee, entry, gross: grossPay }) => {
                   const isSalaried = !!employee.annual_salary;
 
                   return (
@@ -581,6 +636,8 @@ export function TimesheetEntryDialog({
                 })}
               </TableBody>
             </Table>
+            </div>
+            </>
           )}
         </div>
 

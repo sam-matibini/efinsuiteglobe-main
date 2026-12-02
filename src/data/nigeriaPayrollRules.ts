@@ -102,6 +102,8 @@ export function calculateNigeriaAnnualPaye(input: {
   pensionExempt?: boolean;
   /** Further annual relief (e.g. pension on pensionable one-off pay such as overtime advances). */
   additionalRelief?: number;
+  /** Annual pensionable pay when the pay structure flags more than basic + housing + transport. */
+  annualPensionable?: number;
 }): {
   taxableIncome: number;
   tax: number;
@@ -112,12 +114,14 @@ export function calculateNigeriaAnnualPaye(input: {
   regime: 'NTA_2025' | 'PITA_LEGACY';
 } {
   const gross = Math.max(0, input.annualGross || 0);
-  const pensionable = getPensionableBase(
+  const statutoryBase = getPensionableBase(
     input.annualBasic || 0,
     input.annualHousing || 0,
     input.annualTransport || 0,
     gross,
   );
+  // PRA 2014 s.4: the base may be more than, never less than, basic + housing + transport.
+  const pensionable = Math.max(statutoryBase, input.annualPensionable || 0);
   const pension = input.pensionExempt ? 0 : pensionable * 0.08;
   // NHF is opt-in (PRA/NHF Act: employee election, 2.5% of basic). Only
   // apply automatically when caller supplies an explicit basic-salary split.

@@ -256,7 +256,7 @@ export function generateClassicPayslip(d: ClassicPayslipInput): jsPDF {
     doc.setFontSize(7.5);
     doc.setTextColor(...MUTED);
     const note = doc.splitTextToSize(
-      'PAYE is computed under the Nigeria Tax Act 2025 after pension, NHF, life assurance and rent relief, using the 0%-25% annual bands; incentive, overtime and bonus are taxed at the marginal rate. Pension is 8% (employee) and 10% (employer) of basic + housing + transport under the Pension Reform Act 2014.',
+      'PAYE is computed under the Nigeria Tax Act 2025 after pension, NHF, life assurance and rent relief, using the 0%-25% annual bands; incentive, overtime, bonus and other ad hoc earnings are taxed at the marginal rate. Pension is 8% (employee) and 10% (employer) of basic + housing + transport (plus any earnings marked pensionable) under the Pension Reform Act 2014. Other deductions are taken from net pay after PAYE and pension.',
       CW,
     ) as string[];
     if (y + note.length * 3.4 > H - 22) {
