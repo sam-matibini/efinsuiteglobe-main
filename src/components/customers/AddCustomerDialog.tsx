@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -20,7 +20,10 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { Building2, User, Loader2 } from 'lucide-react';
 import { useCustomers, CreateCustomerInput } from '@/hooks/useCustomers';
-import { CurrencySelect } from '@/components/currency/CurrencySelect';
+import { AllCurrenciesSelect } from '@/components/banking/CountryCurrencySelects';
+import { CustomerLocationFields } from '@/components/customers/CustomerLocationFields';
+import { useCurrentOrganization } from '@/hooks/useOrganization';
+import { customerCountryCode, customerLocale } from '@/lib/customers/customerLocale';
 import { cn } from '@/lib/utils';
 
 interface AddCustomerDialogProps {
@@ -29,27 +32,6 @@ interface AddCustomerDialogProps {
 }
 
 type CustomerType = 'organization' | 'individual';
-
-const PROVINCES = [
-  { value: 'AB', label: 'Alberta' },
-  { value: 'BC', label: 'British Columbia' },
-  { value: 'MB', label: 'Manitoba' },
-  { value: 'NB', label: 'New Brunswick' },
-  { value: 'NL', label: 'Newfoundland and Labrador' },
-  { value: 'NS', label: 'Nova Scotia' },
-  { value: 'NT', label: 'Northwest Territories' },
-  { value: 'NU', label: 'Nunavut' },
-  { value: 'ON', label: 'Ontario' },
-  { value: 'PE', label: 'Prince Edward Island' },
-  { value: 'QC', label: 'Quebec' },
-  { value: 'SK', label: 'Saskatchewan' },
-  { value: 'YT', label: 'Yukon' },
-];
-
-const COUNTRIES = [
-  { value: 'CA', label: 'Canada' },
-  { value: 'US', label: 'United States' },
-];
 
 const initialFormState = {
   customerType: 'organization' as CustomerType,
@@ -70,8 +52,26 @@ const initialFormState = {
 };
 
 export function AddCustomerDialog({ open, onOpenChange }: AddCustomerDialogProps) {
-  const [formData, setFormData] = useState(initialFormState);
+  const { organization } = useCurrentOrganization();
+  // New customers start in the company's country (Settings) with that country's currency.
+  const freshForm = () => {
+    const country = customerCountryCode(null, organization?.country);
+    return { ...initialFormState, country, defaultCurrency: customerLocale(country).currency };
+  };
+  const [formData, setFormData] = useState(freshForm);
   const { createCustomer } = useCustomers();
+  useEffect(() => {
+    if (open) setFormData((prev) => (prev.organizationName || prev.firstName || prev.email ? prev : freshForm()));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, organization?.country]);
+  const locale = customerLocale(formData.country);
+  /** New country: state cleared; currency follows the country unless one was chosen on purpose. */
+  const changeCountry = (country: string) => {
+    setFormData((prev) => {
+      const followCountry = !prev.defaultCurrency || prev.defaultCurrency === customerLocale(prev.country).currency;
+      return { ...prev, country, province: '', defaultCurrency: followCountry ? customerLocale(country).currency : prev.defaultCurrency };
+    });
+  };
 
   const handleChange = (field: keyof typeof formData, value: string) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -120,7 +120,7 @@ export function AddCustomerDialog({ open, onOpenChange }: AddCustomerDialogProps
   };
 
   const handleClose = () => {
-    setFormData(initialFormState);
+    setFormData(freshForm());
     onOpenChange(false);
   };
 
@@ -253,75 +253,23 @@ export function AddCustomerDialog({ open, onOpenChange }: AddCustomerDialogProps
                 maxLength={100}
               />
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="city">City</Label>
-                <Input
-                  id="city"
-                  placeholder="City"
-                  value={formData.city}
-                  onChange={(e) => handleChange('city', e.target.value)}
-                  maxLength={50}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="postalCode">Postal Code</Label>
-                <Input
-                  id="postalCode"
-                  placeholder="A1A 1A1"
-                  value={formData.postalCode}
-                  onChange={(e) => handleChange('postalCode', e.target.value.toUpperCase())}
-                  maxLength={10}
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="province">Province / State</Label>
-                <Select
-                  value={formData.province}
-                  onValueChange={(value) => handleChange('province', value)}
-                >
-                  <SelectTrigger id="province">
-                    <SelectValue placeholder="Select province" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PROVINCES.map((province) => (
-                      <SelectItem key={province.value} value={province.value}>
-                        {province.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="country">Country</Label>
-                <Select
-                  value={formData.country}
-                  onValueChange={(value) => handleChange('country', value)}
-                >
-                  <SelectTrigger id="country">
-                    <SelectValue placeholder="Select country" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {COUNTRIES.map((country) => (
-                      <SelectItem key={country.value} value={country.value}>
-                        {country.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+            <CustomerLocationFields
+              idPrefix="add"
+              value={{ country: formData.country, province: formData.province, city: formData.city, postalCode: formData.postalCode }}
+              onChange={(patch) => {
+                if (patch.country !== undefined) changeCountry(patch.country);
+                else setFormData((prev) => ({ ...prev, ...patch }));
+              }}
+            />
           </div>
 
           {/* Tax Number & Default Currency */}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="taxNumber">Tax Number (Optional)</Label>
+              <Label htmlFor="taxNumber">{locale.taxNumberLabel} (Optional)</Label>
               <Input
                 id="taxNumber"
-                placeholder="Business / GST number"
+                placeholder={locale.taxNumberPlaceholder || 'Business tax number'}
                 value={formData.taxNumber}
                 onChange={(e) => handleChange('taxNumber', e.target.value)}
                 maxLength={30}
@@ -329,11 +277,11 @@ export function AddCustomerDialog({ open, onOpenChange }: AddCustomerDialogProps
             </div>
             <div className="space-y-2">
               <Label htmlFor="defaultCurrency">Default Currency</Label>
-              <CurrencySelect
+              <AllCurrenciesSelect
                 id="defaultCurrency"
                 value={formData.defaultCurrency}
                 onChange={(v) => handleChange('defaultCurrency', v)}
-                placeholder="Auto"
+                primaryCountryCode={formData.country}
               />
             </div>
           </div>

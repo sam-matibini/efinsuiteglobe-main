@@ -9,17 +9,13 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Loader2 } from 'lucide-react';
 import { useCustomers, Customer } from '@/hooks/useCustomers';
-import { CurrencySelect } from '@/components/currency/CurrencySelect';
+import { AllCurrenciesSelect } from '@/components/banking/CountryCurrencySelects';
+import { CustomerLocationFields } from '@/components/customers/CustomerLocationFields';
+import { useCurrentOrganization } from '@/hooks/useOrganization';
+import { countryForCurrency, customerCountryCode, customerJurisdictionCode, customerLocale } from '@/lib/customers/customerLocale';
 
 interface EditCustomerDialogProps {
   open: boolean;
@@ -27,29 +23,9 @@ interface EditCustomerDialogProps {
   customer: Customer | null;
 }
 
-const PROVINCES = [
-  { value: 'AB', label: 'Alberta' },
-  { value: 'BC', label: 'British Columbia' },
-  { value: 'MB', label: 'Manitoba' },
-  { value: 'NB', label: 'New Brunswick' },
-  { value: 'NL', label: 'Newfoundland and Labrador' },
-  { value: 'NS', label: 'Nova Scotia' },
-  { value: 'NT', label: 'Northwest Territories' },
-  { value: 'NU', label: 'Nunavut' },
-  { value: 'ON', label: 'Ontario' },
-  { value: 'PE', label: 'Prince Edward Island' },
-  { value: 'QC', label: 'Quebec' },
-  { value: 'SK', label: 'Saskatchewan' },
-  { value: 'YT', label: 'Yukon' },
-];
-
-const COUNTRIES = [
-  { value: 'CA', label: 'Canada' },
-  { value: 'US', label: 'United States' },
-];
-
 export function EditCustomerDialog({ open, onOpenChange, customer }: EditCustomerDialogProps) {
   const { updateCustomer } = useCustomers();
+  const { organization } = useCurrentOrganization();
   const [formData, setFormData] = useState({
     name: '',
     email: '',
@@ -74,15 +50,27 @@ export function EditCustomerDialog({ open, onOpenChange, customer }: EditCustome
         address_line1: customer.address_line1 || '',
         address_line2: customer.address_line2 || '',
         city: customer.city || '',
-        province: customer.province || '',
+        // Country and state as codes from the app's country settings; blank → the company's country.
+        province: customerJurisdictionCode(customer.province, customerCountryCode(customer.country, organization?.country)),
         postal_code: customer.postal_code || '',
-        country: customer.country || 'CA',
+        country: customerCountryCode(customer.country, organization?.country),
         tax_number: customer.tax_number || '',
         default_currency: customer.default_currency || '',
         notes: customer.notes || '',
       });
     }
-  }, [customer]);
+  }, [customer, organization?.country]);
+
+  const locale = customerLocale(formData.country);
+  const currencyCountry = countryForCurrency(formData.default_currency, formData.country);
+  /** New country: state cleared; currency follows the country unless one was chosen on purpose. */
+  const changeCountry = (country: string) => {
+    setFormData((prev) => {
+      const prevCurrency = customerLocale(prev.country).currency;
+      const followCountry = !prev.default_currency || prev.default_currency === prevCurrency;
+      return { ...prev, country, province: '', default_currency: followCountry ? customerLocale(country).currency : prev.default_currency };
+    });
+  };
 
   const handleChange = (field: string, value: string) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -167,70 +155,47 @@ export function EditCustomerDialog({ open, onOpenChange, customer }: EditCustome
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-city">City</Label>
-              <Input
-                id="edit-city"
-                value={formData.city}
-                onChange={(e) => handleChange('city', e.target.value)}
-              />
+          <CustomerLocationFields
+            idPrefix="edit"
+            value={{ country: formData.country, province: formData.province, city: formData.city, postalCode: formData.postal_code }}
+            onChange={(patch) => {
+              if (patch.country !== undefined) changeCountry(patch.country);
+              else setFormData((prev) => ({
+                ...prev,
+                ...(patch.province !== undefined ? { province: patch.province } : {}),
+                ...(patch.city !== undefined ? { city: patch.city } : {}),
+                ...(patch.postalCode !== undefined ? { postal_code: patch.postalCode } : {}),
+              }));
+            }}
+          />
+          {currencyCountry && (
+            <div className="flex items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+              <span>
+                The currency is {formData.default_currency} ({currencyCountry.name}), but the country is {locale.name}.
+              </span>
+              <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => changeCountry(currencyCountry.code)}>
+                Change to {currencyCountry.name}
+              </Button>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-postal">Postal Code</Label>
-              <Input
-                id="edit-postal"
-                value={formData.postal_code}
-                onChange={(e) => handleChange('postal_code', e.target.value.toUpperCase())}
-              />
-            </div>
-          </div>
+          )}
 
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="edit-province">Province / State</Label>
-              <Select value={formData.province} onValueChange={(v) => handleChange('province', v)}>
-                <SelectTrigger id="edit-province">
-                  <SelectValue placeholder="Select province" />
-                </SelectTrigger>
-                <SelectContent>
-                  {PROVINCES.map((p) => (
-                    <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-country">Country</Label>
-              <Select value={formData.country} onValueChange={(v) => handleChange('country', v)}>
-                <SelectTrigger id="edit-country">
-                  <SelectValue placeholder="Select country" />
-                </SelectTrigger>
-                <SelectContent>
-                  {COUNTRIES.map((c) => (
-                    <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-tax">Tax Number</Label>
+              <Label htmlFor="edit-tax">{locale.taxNumberLabel}</Label>
               <Input
                 id="edit-tax"
+                placeholder={locale.taxNumberPlaceholder}
                 value={formData.tax_number}
                 onChange={(e) => handleChange('tax_number', e.target.value)}
               />
             </div>
             <div className="space-y-2">
               <Label htmlFor="edit-currency">Default Currency</Label>
-              <CurrencySelect
+              <AllCurrenciesSelect
                 id="edit-currency"
                 value={formData.default_currency}
                 onChange={(v) => handleChange('default_currency', v)}
-                placeholder="Auto"
+                primaryCountryCode={formData.country}
               />
             </div>
           </div>
