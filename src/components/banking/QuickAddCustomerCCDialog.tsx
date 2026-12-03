@@ -1,3 +1,6 @@
+import { CustomerLocationFields } from '@/components/customers/CustomerLocationFields';
+import { useCurrentOrganization } from '@/hooks/useOrganization';
+import { customerCountryCode } from '@/lib/customers/customerLocale';
 import { useState } from 'react';
 import {
   Dialog,
@@ -35,7 +38,9 @@ export function QuickAddCustomerCCDialog({
   const [city, setCity] = useState('');
   const [province, setProvince] = useState('');
   const [postalCode, setPostalCode] = useState('');
-  const [country, setCountry] = useState('CA');
+  const { organization } = useCurrentOrganization();
+  // Starts in the company's country (Settings).
+  const [country, setCountry] = useState(() => customerCountryCode(null, organization?.country));
   
   const { createCustomer } = useCustomers();
 
@@ -52,7 +57,7 @@ export function QuickAddCustomerCCDialog({
         city: city.trim() || undefined,
         province: province.trim() || undefined,
         postal_code: postalCode.trim() || undefined,
-        country: country.trim() || 'CA',
+        country: country || undefined,
       });
       
       if (result) {
@@ -73,7 +78,7 @@ export function QuickAddCustomerCCDialog({
     setCity('');
     setProvince('');
     setPostalCode('');
-    setCountry('CA');
+    setCountry(customerCountryCode(null, organization?.country));
     onOpenChange(false);
   };
 
@@ -153,50 +158,16 @@ export function QuickAddCustomerCCDialog({
                   maxLength={100}
                 />
               </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="customer-city">City</Label>
-                  <Input
-                    id="customer-city"
-                    placeholder="City"
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    maxLength={50}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="customer-province">Province/State</Label>
-                  <Input
-                    id="customer-province"
-                    placeholder="ON"
-                    value={province}
-                    onChange={(e) => setProvince(e.target.value)}
-                    maxLength={20}
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="customer-postal">Postal Code</Label>
-                  <Input
-                    id="customer-postal"
-                    placeholder="A1B 2C3"
-                    value={postalCode}
-                    onChange={(e) => setPostalCode(e.target.value)}
-                    maxLength={10}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="customer-country">Country</Label>
-                  <Input
-                    id="customer-country"
-                    placeholder="CA"
-                    value={country}
-                    onChange={(e) => setCountry(e.target.value)}
-                    maxLength={2}
-                  />
-                </div>
-              </div>
+              <CustomerLocationFields
+                idPrefix="quick"
+                value={{ country, province, city, postalCode }}
+                onChange={(patch) => {
+                  if (patch.country !== undefined) { setCountry(patch.country); setProvince(''); }
+                  if (patch.province !== undefined) setProvince(patch.province);
+                  if (patch.city !== undefined) setCity(patch.city);
+                  if (patch.postalCode !== undefined) setPostalCode(patch.postalCode);
+                }}
+              />
             </div>
           </div>
         </ScrollArea>
