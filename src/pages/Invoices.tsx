@@ -22,7 +22,7 @@ import { toast } from 'sonner';
 import { useIsReadOnly } from '@/hooks/useIsReadOnly';
 import { getCountryLocalization } from '@/data/countryLocalizations';
 import { getLocaleForCountry } from '@/lib/localizedCurrencyFormatter';
-import { getDocumentLogoUrl } from '@/lib/getDocumentLogo';
+import { getDocumentLogoUrl, getInvoiceLogoWatermark } from '@/lib/getDocumentLogo';
 import { isNpoIndustry } from '@/data/industries';
 import { AICategorizeLinesDialog } from '@/components/ai/AICategorizeLinesDialog';
 import { AICategorizationHealth } from '@/components/banking/AICategorizationHealth';
@@ -169,6 +169,7 @@ export default function Invoices() {
           taxRate: line.tax_rate || undefined,
           taxAmount: line.tax_amount || undefined,
           notes: line.notes || undefined,
+          unit: (line as { unit_of_measure?: string | null }).unit_of_measure || undefined,
         })),
         subtotal: Number(invoice.subtotal),
         taxAmount: Number(invoice.tax_amount),
@@ -189,6 +190,7 @@ export default function Invoices() {
         organizationEmail: organization?.email || undefined,
         organizationWebsite: organization?.website || undefined,
         logoUrl: resolvedLogoUrl || undefined,
+        logoWatermark: getInvoiceLogoWatermark(organization),
         logoBase64: logoBase64 || undefined,
         currency: localization.currency,
         locale: locale,

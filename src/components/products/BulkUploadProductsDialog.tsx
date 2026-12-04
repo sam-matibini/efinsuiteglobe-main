@@ -19,6 +19,7 @@ import { useBulkCreateProductsServices } from '@/hooks/useProductsServices';
 import { useCurrentOrganization } from '@/hooks/useOrganization';
 import { getCountryLocalization } from '@/data/countryLocalizations';
 import { getLocaleForCountry } from '@/lib/localizedCurrencyFormatter';
+import { normalizeUnitOfMeasure } from '@/lib/lineUnits';
 
 interface BulkUploadProductsDialogProps {
   open: boolean;
@@ -56,6 +57,7 @@ const CSV_HEADERS = [
 const SAMPLE_DATA = [
   ['product', 'Widget Pro', 'WDG-001', 'Premium widget for professionals', '49.99', '25.00', 'Each', 'Hardware', 'true', '13'],
   ['product', 'Basic Widget', 'WDG-002', 'Entry-level widget', '19.99', '10.00', 'Each', 'Hardware', 'true', '13'],
+  ['service', 'Commission on Security Services', 'COMM-10', 'Earned as a percentage of security services billed', '10', '', '%', 'Professional Services', 'true', ''],
   ['service', 'Consulting Hour', 'SVC-001', 'Professional consulting service', '150.00', '', 'Hour', 'Professional Services', 'true', '13'],
   ['service', 'Installation', 'SVC-002', 'On-site installation service', '75.00', '', 'Service', 'Installation', 'false', ''],
 ];
@@ -117,7 +119,7 @@ export function BulkUploadProductsDialog({ open, onOpenChange }: BulkUploadProdu
       const selling_price = parseFloat(getValue('selling_price')) || 0;
       const cost_price_str = getValue('cost_price');
       const cost_price = cost_price_str ? parseFloat(cost_price_str) : null;
-      const unit_of_measure = getValue('unit_of_measure') || 'Each';
+      const unit_of_measure = normalizeUnitOfMeasure(getValue('unit_of_measure') || 'each');
       const category = getValue('category');
       const is_taxable = getValue('is_taxable').toLowerCase() === 'true';
       const tax_rate_str = getValue('tax_rate');

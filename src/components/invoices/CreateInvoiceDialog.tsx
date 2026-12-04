@@ -62,7 +62,10 @@ import { useStripeHealth } from '@/hooks/useStripeHealth';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { InvoicePreviewTab } from './InvoicePreviewTab';
 import { useWiseReceivingAccounts, selectWiseAccountForCurrency } from '@/hooks/useWiseReceivingAccounts';
-import { getDocumentLogoUrl } from '@/lib/getDocumentLogo';
+import { getDocumentLogoUrl, getInvoiceLogoWatermark } from '@/lib/getDocumentLogo';
+import { resolveCountryCode } from '@/lib/payroll/countryCode';
+import { getSalesTaxLabels } from '@/lib/salesTaxLabels';
+import { isPercentUnit, lineBaseAmount, PERCENT_UNIT } from '@/lib/lineUnits';
 
 const lineSchema = z.object({
   description: z.string().min(1, 'Description is required'),
@@ -71,6 +74,7 @@ const lineSchema = z.object({
   tax_rate: z.coerce.number().min(0).max(100).optional(),
   inventory_item_id: z.string().optional(),
   notes: z.string().optional(),
+  unit_of_measure: z.string().optional(),
 });
 
 const invoiceSchema = z.object({
@@ -150,8 +154,9 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
     }
   }, [open, defaultSignature, sellerSignature]);
 
-  const countryCode = organization?.country || 'CA';
+  const countryCode = resolveCountryCode(organization?.country);
   const localization = getCountryLocalization(countryCode);
+  const taxLabels = getSalesTaxLabels(countryCode);
   const locale = getLocaleForCountry(countryCode);
 
   useEffect(() => {
@@ -169,7 +174,10 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
     }
   }, [open, customFieldTemplates, customFields.length, getDefaultCustomFields]);
 
-  const defaultTaxRate = taxSettings?.gst_rate || taxSettings?.hst_rate || 13;
+  // Canada keeps its GST/HST settings; every other country starts from its standard rate (Nigeria: VAT 7.5%).
+  const defaultTaxRate = taxLabels.isCanada
+    ? (taxSettings?.gst_rate || taxSettings?.hst_rate || 13)
+    : taxLabels.standardRate;
 
   const form = useForm<InvoiceFormData>({
     resolver: zodResolver(invoiceSchema),
@@ -207,6 +215,16 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
     }
   }, [open, organization, form]);
 
+  // The organization / tax settings can load after the form mounts: keep an untouched
+  // first line on the country's default rate (e.g. VAT 7.5% for Nigeria, not 13% HST).
+  useEffect(() => {
+    if (!open) return;
+    const lines = form.getValues('lines') || [];
+    if (lines.length === 1 && !lines[0].description && Number(lines[0].unit_price) === 0) {
+      form.setValue('lines.0.tax_rate', defaultTaxRate);
+    }
+  }, [open, defaultTaxRate, form]);
+
   const watchedInvoiceDate = form.watch('invoice_date');
   const watchedTerms = form.watch('terms');
   useEffect(() => {
@@ -230,9 +248,22 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
       form.setValue(`lines.${index}.inventory_item_id`, item.id);
     }
   };
-  const handleSelectProductService = (index: number, ps: { name: string; selling_price: number; tax_rate: number | null }) => {
+  const handleSelectProductService = (index: number, ps: { name: string; selling_price: number; tax_rate: number | null; unit_of_measure?: string | null }) => {
     form.setValue(`lines.${index}.description`, ps.name);
-    form.setValue(`lines.${index}.unit_price`, ps.selling_price);
+    if (isPercentUnit(ps.unit_of_measure)) {
+      // Percentage item: Qty = the percentage, Rate = the base amount.
+      // Default the base to the other (non-percentage) lines on this invoice.
+      const lines = form.getValues('lines') || [];
+      const base = lines.reduce((sum, l, i) => (
+        i === index || isPercentUnit(l.unit_of_measure) ? sum : sum + lineBaseAmount(l.quantity, l.unit_price, l.unit_of_measure)
+      ), 0);
+      form.setValue(`lines.${index}.unit_of_measure`, PERCENT_UNIT);
+      form.setValue(`lines.${index}.quantity`, ps.selling_price);
+      form.setValue(`lines.${index}.unit_price`, Math.round(base * 100) / 100);
+    } else {
+      form.setValue(`lines.${index}.unit_of_measure`, undefined);
+      form.setValue(`lines.${index}.unit_price`, ps.selling_price);
+    }
     if (ps.tax_rate) form.setValue(`lines.${index}.tax_rate`, ps.tax_rate);
   };
 
@@ -250,7 +281,7 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
   const watchedAdjustment = Number(form.watch('adjustment')) || 0;
 
   const subtotal = watchedLines.reduce((sum, line) => {
-    return sum + (Number(line.quantity) || 0) * (Number(line.unit_price) || 0);
+    return sum + lineBaseAmount(line.quantity, line.unit_price, line.unit_of_measure);
   }, 0);
 
   const discountAmount = watchedDiscountType === 'percentage'
@@ -258,7 +289,7 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
     : watchedDiscountValue;
 
   const taxTotal = watchedLines.reduce((sum, line) => {
-    const amount = (Number(line.quantity) || 0) * (Number(line.unit_price) || 0);
+    const amount = lineBaseAmount(line.quantity, line.unit_price, line.unit_of_measure);
     return sum + amount * ((Number(line.tax_rate) || 0) / 100);
   }, 0);
 
@@ -315,6 +346,7 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
           unit_price: line.unit_price,
           tax_rate: line.tax_rate,
           notes: line.notes?.trim() || undefined,
+          unit_of_measure: line.unit_of_measure || undefined,
         })),
       });
 
@@ -593,7 +625,9 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
                         {fields.map((field, index) => {
                           const qty = Number(watchedLines[index]?.quantity) || 0;
                           const price = Number(watchedLines[index]?.unit_price) || 0;
-                          const amount = qty * price;
+                          const lineUnit = watchedLines[index]?.unit_of_measure;
+                          const isPercentLine = isPercentUnit(lineUnit);
+                          const amount = lineBaseAmount(qty, price, lineUnit);
                           const lineNotes = watchedLines[index]?.notes || '';
 
                           return (
@@ -627,12 +661,18 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
                                   />
                                 </td>
                                 <td className="p-1.5">
-                                  <Input
-                                    type="number"
-                                    step="0.01"
-                                    {...form.register(`lines.${index}.quantity`)}
-                                    className="border-0 bg-transparent text-right h-8"
-                                  />
+                                  <div className="relative">
+                                    <Input
+                                      type="number"
+                                      step="0.01"
+                                      {...form.register(`lines.${index}.quantity`)}
+                                      className={`border-0 bg-transparent text-right h-8 ${isPercentLine ? 'pr-5' : ''}`}
+                                      title={isPercentLine ? 'Percentage of the base amount in Rate' : undefined}
+                                    />
+                                    {isPercentLine && (
+                                      <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground pointer-events-none">%</span>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="p-1.5">
                                   <Input
@@ -640,6 +680,7 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
                                     step="0.01"
                                     {...form.register(`lines.${index}.unit_price`)}
                                     className="border-0 bg-transparent text-right h-8"
+                                    title={isPercentLine ? 'Base amount the percentage is applied to' : undefined}
                                   />
                                 </td>
                                 <td className="p-1.5">
@@ -648,6 +689,8 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
                                     value={watchedLines[index]?.tax_rate}
                                     onChange={(rate) => form.setValue(`lines.${index}.tax_rate`, rate)}
                                     placeholder="Tax..."
+                                    countryCode={countryCode}
+                                    direction="sales"
                                   />
                                 </td>
                                 <td className="p-1.5 text-right font-mono text-sm">
@@ -684,6 +727,13 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
                                   )}
                                 </td>
                               </tr>
+                              {isPercentLine && (
+                                <tr>
+                                  <td colSpan={inventoryItems.length > 0 ? 7 : 6} className="px-4 pb-1.5 pt-0 text-[11px] text-muted-foreground">
+                                    {qty}% of {formatCurrency(price)} base amount = {formatCurrency(amount)}
+                                  </td>
+                                </tr>
+                              )}
                               {lineNotes !== undefined && lineNotes !== '' && (
                                 <tr className="bg-muted/30">
                                   <td colSpan={inventoryItems.length > 0 ? 7 : 6} className="px-4 py-1.5">
@@ -773,7 +823,7 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
 
                     {/* Tax */}
                     <div className="flex justify-between text-sm">
-                      <span className="text-muted-foreground">Tax</span>
+                      <span className="text-muted-foreground">{taxLabels.taxLabel}</span>
                       <span className="font-mono">{formatCurrency(taxTotal)}</span>
                     </div>
 
@@ -839,10 +889,11 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
                             <FormControl>
                               <Checkbox checked={field.value} onCheckedChange={field.onChange} />
                             </FormControl>
-                            <FormLabel className="font-normal cursor-pointer">GST/HST Exempt</FormLabel>
+                            <FormLabel className="font-normal cursor-pointer">{taxLabels.taxLabel} Exempt</FormLabel>
                           </FormItem>
                         )}
                       />
+                      {taxLabels.isCanada && (
                       <FormField
                         control={form.control}
                         name="is_pst_exempt"
@@ -855,6 +906,7 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
                           </FormItem>
                         )}
                       />
+                      )}
                     </div>
 
                     {(form.watch('is_gst_hst_exempt') || form.watch('is_pst_exempt')) && (
@@ -888,11 +940,12 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
                         name="gst_hst_number"
                         render={({ field }) => (
                           <FormItem>
-                            <FormLabel className="text-xs">GST/HST #</FormLabel>
-                            <FormControl><Input {...field} placeholder="GST/HST number" /></FormControl>
+                            <FormLabel className="text-xs">{taxLabels.isCanada ? 'GST/HST #' : taxLabels.registrationLabel}</FormLabel>
+                            <FormControl><Input {...field} placeholder={taxLabels.isCanada ? 'GST/HST number' : `${taxLabels.registrationLabel} number`} /></FormControl>
                           </FormItem>
                         )}
                       />
+                      {taxLabels.isCanada && (
                       <FormField
                         control={form.control}
                         name="pst_number"
@@ -903,6 +956,7 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
                           </FormItem>
                         )}
                       />
+                      )}
                     </div>
                   </CollapsibleContent>
                 </Collapsible>
@@ -1015,7 +1069,9 @@ export function CreateInvoiceDialog({ open, onOpenChange }: CreateInvoiceDialogP
                   sellerSignature={sellerSignature}
                   buyerSignature={buyerSignature}
                   gstHstRate={taxSettings?.gst_rate ?? 5}
-                  pstRate={taxSettings?.pst_rate ?? 0}
+                  pstRate={taxLabels.isCanada ? (taxSettings?.pst_rate ?? 0) : 0}
+                  countryCode={countryCode}
+                  logoWatermark={getInvoiceLogoWatermark(organization)}
                   showTaxColumn={(organization as any)?.invoice_show_tax_column ?? true}
                   balanceDue={total}
                   discountAmount={discountAmount}

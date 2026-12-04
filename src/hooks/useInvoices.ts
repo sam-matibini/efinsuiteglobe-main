@@ -7,6 +7,7 @@ import { createJournalEntry, getDefaultAccounts, getTaxGlAccounts } from './useJ
 import { recordInvoiceTaxes } from '@/lib/ngTax/integration';
 import { computeDocumentTaxes, persistInvoiceTaxes } from '@/lib/documentTaxEngine';
 import type { SalesTaxSettings } from './useSalesTax';
+import { isPercentUnit, lineBaseAmount, PERCENT_UNIT } from '@/lib/lineUnits';
 
 export interface Invoice {
   id: string;
@@ -86,6 +87,8 @@ export interface InvoiceLine {
   income_account_id: string | null;
   line_order: number;
   notes: string | null;
+  /** 'percent' → amount = unit_price × quantity / 100. */
+  unit_of_measure?: string | null;
 }
 
 export interface CreateInvoiceInput {
@@ -136,6 +139,7 @@ export interface CreateInvoiceInput {
     tax_rate?: number;
     income_account_id?: string;
     notes?: string;
+    unit_of_measure?: string;
   }[];
 }
 
@@ -208,7 +212,7 @@ export function useInvoices() {
       let pstAmount = 0;
       
       const lines = input.lines.map((line, idx) => {
-        const amount = line.quantity * line.unit_price;
+        const amount = lineBaseAmount(line.quantity, line.unit_price, line.unit_of_measure);
         const taxRate = line.tax_rate || 0;
         const lineTax = amount * (taxRate / 100);
         subtotal += amount;
@@ -305,6 +309,8 @@ export function useInvoices() {
             income_account_id: line.income_account_id || null,
             line_order: line.line_order,
             notes: (line as any).notes || null,
+            // Only sent for percentage lines so ordinary invoices don't depend on the new column.
+            ...(isPercentUnit(line.unit_of_measure) ? { unit_of_measure: PERCENT_UNIT } : {}),
           }))
         )
         .select('id, amount, tax_rate');

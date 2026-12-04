@@ -1,5 +1,8 @@
 import jsPDF from 'jspdf';
 import { notesDistinctFromPayment } from './invoiceDocumentText';
+import { formatLineQuantity } from './lineUnits';
+import { getSalesTaxLabels, taxLabelWithRate, type SalesTaxLabels } from './salesTaxLabels';
+import { addLogoWatermark } from './print/logoWatermark';
 
 function wrappedPdfLines(doc: jsPDF, text: string, width: number): string[] {
   return doc.splitTextToSize(text, Math.max(width, 24)) as string[];
@@ -43,6 +46,8 @@ interface InvoiceData {
     taxRate?: number;
     taxAmount?: number;
     notes?: string;
+    /** Unit of measure; 'percent' prints the Qty as "10%". */
+    unit?: string | null;
   }[];
   subtotal: number;
   taxAmount: number;
@@ -66,6 +71,8 @@ interface InvoiceData {
   organizationWebsite?: string;
   logoUrl?: string;
   logoBase64?: string;
+  /** Large, faint company logo in the centre of every page. */
+  logoWatermark?: { logoUrl: string; opacity: number; size: number } | null;
   currency?: string;
   locale?: string;
   // Tax registration
@@ -167,6 +174,25 @@ export async function generateInvoicePdfDoc(invoice: InvoiceData): Promise<jsPDF
     await generateStandardInvoicePdf(doc, invoice, formatCurrency, pageWidth, pageHeight, margin, contentWidth);
   }
 
+  if (invoice.logoWatermark?.logoUrl) {
+    try {
+      const src = invoice.logoWatermark.logoUrl;
+      const dataUrl = src.startsWith('data:image/') ? src : await loadImageAsBase64(src);
+      if (dataUrl) {
+        const dims = getImageDimensions(dataUrl);
+        addLogoWatermark(doc, {
+          dataUrl,
+          width: dims.width,
+          height: dims.height,
+          opacity: invoice.logoWatermark.opacity,
+          size: invoice.logoWatermark.size,
+        });
+      }
+    } catch (e) {
+      console.warn('Failed to add logo watermark:', e);
+    }
+  }
+
   return doc;
 }
 
@@ -227,7 +253,8 @@ async function generateBillOfSalePdf(
   const badges: { label: string; value: string }[] = [];
   if (invoice.charityBn) badges.push({ label: 'BN', value: invoice.charityBn });
   if (invoice.dealerPermitNumber) badges.push({ label: 'Dealer Permit#', value: invoice.dealerPermitNumber });
-  if (invoice.gstHstNumber) badges.push({ label: 'GST/HST#', value: invoice.gstHstNumber });
+  const taxLabels = getSalesTaxLabels(invoice.organizationCountry);
+  if (invoice.gstHstNumber) badges.push({ label: taxLabels.registrationLabel, value: invoice.gstHstNumber });
   if (invoice.pstNumber) badges.push({ label: 'PST#', value: invoice.pstNumber });
 
   if (badges.length > 0) {
@@ -469,7 +496,7 @@ async function generateBillOfSalePdf(
     descriptionLines.forEach((part, lineIndex) => {
       doc.text(part, margin + 3, yPos + lineIndex * 3.5);
     });
-    doc.text(line.quantity.toString(), margin + 110, yPos, { align: 'center' });
+    doc.text(formatLineQuantity(line.quantity, line.unit), margin + 110, yPos, { align: 'center' });
     doc.text(formatCurrency(line.unitPrice), margin + 140, yPos, { align: 'right' });
     doc.setFont('helvetica', 'bold');
     doc.text(formatCurrency(line.amount), pageWidth - margin - 3, yPos, { align: 'right' });
@@ -515,7 +542,7 @@ async function generateBillOfSalePdf(
     doc.setFontSize(8);
     
     if (invoice.isGstHstExempt) {
-      doc.text('[X] GST/HST Exempt (Export Sale)', exemptX, yPos + 6);
+      doc.text(`[X] ${taxLabels.taxLabel} Exempt (Export Sale)`, exemptX, yPos + 6);
       exemptX += 50;
     }
     if (invoice.isPstExempt) {
@@ -540,6 +567,17 @@ async function generateBillOfSalePdf(
   doc.text(formatCurrency(invoice.subtotal), valuesX, yPos, { align: 'right' });
   yPos += 5;
   
+  if (!taxLabels.isCanada) {
+    // Single sales tax line, e.g. "VAT (7.5%)"
+    const label = invoice.isGstHstExempt
+      ? `${taxLabels.taxLabel} (EXEMPT):`
+      : `${singleTaxLabel(taxLabels, invoice)}:`;
+    doc.setTextColor(mutedColor.r, mutedColor.g, mutedColor.b);
+    doc.text(label, totalsX, yPos);
+    doc.setTextColor(0, 0, 0);
+    doc.text(formatCurrency(invoice.isGstHstExempt ? 0 : singleTaxAmount(invoice)), valuesX, yPos, { align: 'right' });
+    yPos += 5;
+  } else {
   // GST/HST
   const gstRate = invoice.gstHstRate || 5;
   const gstLabel = invoice.isGstHstExempt ? 'GST/HST (EXEMPT):' : `GST/HST (${gstRate}%):`;
@@ -549,9 +587,10 @@ async function generateBillOfSalePdf(
   const gstAmount = invoice.isGstHstExempt ? 0 : (invoice.gstHstAmount ?? (invoice.subtotal * gstRate / 100));
   doc.text(formatCurrency(gstAmount), valuesX, yPos, { align: 'right' });
   yPos += 5;
+  }
   
   // PST (if applicable)
-  if (invoice.pstAmount !== undefined && invoice.pstAmount > 0 || invoice.pstRate) {
+  if (taxLabels.isCanada && (invoice.pstAmount !== undefined && invoice.pstAmount > 0 || invoice.pstRate)) {
     const pstRate = invoice.pstRate || 7;
     const pstLabel = invoice.isPstExempt ? 'PST (EXEMPT):' : `PST (${pstRate}%):`;
     doc.setTextColor(mutedColor.r, mutedColor.g, mutedColor.b);
@@ -801,7 +840,8 @@ async function generateStandardInvoicePdf(
   const taxRegParts: string[] = [];
   if (invoice.charityBn) taxRegParts.push(`BN: ${invoice.charityBn}`);
   if (invoice.dealerPermitNumber) taxRegParts.push(`Dealer Permit#: ${invoice.dealerPermitNumber}`);
-  if (invoice.gstHstNumber) taxRegParts.push(`GST/HST#: ${invoice.gstHstNumber}`);
+  const taxLabels = getSalesTaxLabels(invoice.organizationCountry);
+  if (invoice.gstHstNumber) taxRegParts.push(`${taxLabels.registrationLabel}: ${invoice.gstHstNumber}`);
   if (invoice.pstNumber) taxRegParts.push(`PST#: ${invoice.pstNumber}`);
   
   if (taxRegParts.length > 0) {
@@ -913,7 +953,7 @@ async function generateStandardInvoicePdf(
     descriptionLines.forEach((part, lineIndex) => {
       doc.text(part, lineX, yPos + lineIndex * 3.2);
     });
-    if (showQty) doc.text(line.quantity.toString(), margin + 85, yPos, { align: 'center' });
+    if (showQty) doc.text(formatLineQuantity(line.quantity, line.unit), margin + 85, yPos, { align: 'center' });
     if (showRate) doc.text(formatCurrency(line.unitPrice), margin + 105, yPos, { align: 'right' });
     doc.text(line.taxRate ? `${line.taxRate}%` : '-', margin + 125, yPos, { align: 'right' });
     doc.text(formatCurrency(line.amount), pageWidth - margin - 2, yPos, { align: 'right' });
@@ -954,8 +994,14 @@ async function generateStandardInvoicePdf(
   doc.text(formatCurrency(invoice.subtotal), pageWidth - margin - 2, yPos, { align: 'right' });
   yPos += 4;
   
+  // Outside Canada: one sales tax line, e.g. "VAT (7.5%)"
+  if (!taxLabels.isCanada) {
+    const label = invoice.isGstHstExempt ? `${taxLabels.taxLabel} (EXEMPT)` : singleTaxLabel(taxLabels, invoice);
+    doc.text(label, totalsX, yPos);
+    doc.text(formatCurrency(invoice.isGstHstExempt ? 0 : singleTaxAmount(invoice)), pageWidth - margin - 2, yPos, { align: 'right' });
+    yPos += 4;
   // Split tax display if GST/HST and PST are available
-  if (invoice.gstHstAmount !== undefined || invoice.gstHstRate) {
+  } else if (invoice.gstHstAmount !== undefined || invoice.gstHstRate) {
     const gstRate = invoice.gstHstRate || 5;
     const gstLabel = invoice.isGstHstExempt ? 'GST/HST (EXEMPT)' : `GST/HST (${gstRate}%)`;
     doc.text(gstLabel, totalsX, yPos);
@@ -1355,6 +1401,17 @@ async function generateStandardInvoicePdf(
   doc.setFontSize(6);
   doc.setTextColor(150, 150, 150);
   doc.text('Powered by eFinsuite Globe', pageWidth / 2, footerY, { align: 'center' });
+}
+
+/** "VAT (7.5%)" when all taxed lines share one rate, otherwise "VAT". */
+function singleTaxLabel(labels: SalesTaxLabels, invoice: InvoiceData): string {
+  return taxLabelWithRate(labels.taxLabel, invoice.lines.map((l) => l.taxRate));
+}
+
+/** Total sales tax for the single-tax (non-Canadian) layout. */
+function singleTaxAmount(invoice: InvoiceData): number {
+  const fromLines = invoice.lines.reduce((sum, l) => sum + (Number(l.taxAmount) || 0), 0);
+  return Number(invoice.taxAmount) || Number(invoice.gstHstAmount) || fromLines || 0;
 }
 
 /**

@@ -25,6 +25,12 @@ import {
 import { useTaxCodes, type TaxCode } from '@/hooks/useSalesTax';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { taxCodeGroupLabel } from '@/lib/retailTaxRateCatalog';
+import { resolveCountryCode } from '@/lib/payroll/countryCode';
+import { getSalesTaxLabels } from '@/lib/salesTaxLabels';
+import { getCountryLocalization } from '@/data/countryLocalizations';
+
+/** Canadian codes that must not leak into another country's rate list. */
+const CANADIAN_CODE_RE = /^(GST|HST|HST15|PST|QST|RST)(-|$)|-(ITC|ITR)$|^PST-PAID$|^ZR-EXP$/i;
 
 // Combined provincial tax rates for Canadian transactions
 interface CombinedTaxOption {
@@ -84,6 +90,20 @@ interface TaxRateComboboxProps {
   onChange: (rate: number) => void;
   placeholder?: string;
   showCombinedRates?: boolean;
+  /**
+   * Organization country (ISO code or name). Canada shows provincial GST/HST/PST
+   * rates; any other country shows its own rates only (Nigeria: VAT 7.5%,
+   * zero-rated, exempt). Omit to keep the Canadian list.
+   */
+  countryCode?: string | null;
+  /** 'sales' hides purchase-side (Paid / ITC / Input VAT) and withholding codes. */
+  direction?: 'sales' | 'purchases' | 'any';
+}
+
+interface LocalTaxOption {
+  code: string;
+  name: string;
+  rate: number;
 }
 
 export function TaxRateCombobox({
@@ -92,10 +112,63 @@ export function TaxRateCombobox({
   onChange,
   placeholder = 'Select tax rate...',
   showCombinedRates = true,
+  countryCode,
+  direction = 'any',
 }: TaxRateComboboxProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const { data: taxCodes = [], isLoading } = useTaxCodes(organizationId);
+  const resolvedCountry = countryCode ? resolveCountryCode(countryCode) : undefined;
+  const isCanada = !resolvedCountry || resolvedCountry === 'CA';
+  const { data: rawTaxCodes = [], isLoading } = useTaxCodes(organizationId, resolvedCountry);
+
+  // Keep only the rates that belong to the organization's country (and, on sales
+  // documents, only tax collected from the customer).
+  const taxCodes = useMemo(() => {
+    return rawTaxCodes.filter((c) => {
+      if (!isCanada && CANADIAN_CODE_RE.test(c.code)) return false;
+      if (direction === 'sales') {
+        if (taxCodeGroupLabel(c) === 'Paid / ITC') return false;
+        if ((c.tax_type || '').toUpperCase() === 'WHT') return false;
+      }
+      if (direction === 'purchases' && taxCodeGroupLabel(c) === 'Collect' && c.applies_to === 'sales') return false;
+      return true;
+    });
+  }, [rawTaxCodes, isCanada, direction]);
+
+  // Country rates from the localization, used when the organization has no codes
+  // of its own for that rate yet.
+  const localOptions = useMemo<LocalTaxOption[]>(() => {
+    if (isCanada || !resolvedCountry) return [];
+    const labels = getSalesTaxLabels(resolvedCountry);
+    const loc = getCountryLocalization(resolvedCountry);
+    const label = labels.taxLabel;
+    const opts: LocalTaxOption[] = [];
+    if (labels.standardRate > 0) {
+      opts.push({ code: label.toUpperCase().replace(/[^A-Z0-9]/g, '') || 'VAT', name: `${label} - Standard Rated`, rate: labels.standardRate });
+    }
+    loc.taxTypes
+      .filter((t) => t.code !== 'NONE' && (t.appliesTo ?? 'both') !== 'purchases' && t.defaultRate > 0 && t.defaultRate !== labels.standardRate)
+      .forEach((t) => opts.push({ code: t.code, name: t.name.replace(/^Collect\s+/i, ''), rate: t.defaultRate }));
+    opts.push({ code: `${label.toUpperCase().replace(/[^A-Z0-9]/g, '') || 'VAT'}-ZR`, name: `${label} - Zero Rated`, rate: 0 });
+    opts.push({ code: `${label.toUpperCase().replace(/[^A-Z0-9]/g, '') || 'VAT'}-EX`, name: `${label} - Exempt`, rate: 0 });
+    const have = new Set(taxCodes.map((c) => c.code.toUpperCase()));
+    const haveRates = new Set(taxCodes.filter((c) => c.rate > 0).map((c) => Number(c.rate)));
+    const hasZeroCode = (word: string) =>
+      taxCodes.some((c) => Number(c.rate) === 0 && `${c.name} ${c.tax_type}`.toLowerCase().includes(word));
+    return opts.filter((o) => {
+      if (have.has(o.code.toUpperCase())) return false;
+      if (o.rate > 0) return !haveRates.has(o.rate);
+      return !hasZeroCode(o.code.endsWith('-ZR') ? 'zero' : 'exempt');
+    });
+  }, [isCanada, resolvedCountry, taxCodes]);
+
+  const filteredLocalOptions = useMemo(() => {
+    if (!search) return localOptions;
+    const term = search.toLowerCase();
+    return localOptions.filter(
+      (o) => o.code.toLowerCase().includes(term) || o.name.toLowerCase().includes(term) || o.rate.toString().includes(term)
+    );
+  }, [localOptions, search]);
 
   // Filter tax codes by search
   const filteredTaxCodes = useMemo(() => {
@@ -139,16 +212,16 @@ export function TaxRateCombobox({
   };
 
   const filteredIndividualOptions = useMemo(
-    () => filterIndividual(INDIVIDUAL_TAX_OPTIONS),
-    [search, dbCodeSet]
+    () => (isCanada ? filterIndividual(INDIVIDUAL_TAX_OPTIONS) : []),
+    [search, dbCodeSet, isCanada]
   );
   const filteredPaidOptions = useMemo(
-    () => filterIndividual(PAID_TAX_OPTIONS),
-    [search, dbCodeSet]
+    () => (isCanada && direction !== 'sales' ? filterIndividual(PAID_TAX_OPTIONS) : []),
+    [search, dbCodeSet, isCanada, direction]
   );
   const filteredExemptOptions = useMemo(
-    () => filterIndividual(EXEMPT_TAX_OPTIONS),
-    [search, dbCodeSet]
+    () => (isCanada ? filterIndividual(EXEMPT_TAX_OPTIONS) : []),
+    [search, dbCodeSet, isCanada]
   );
 
   // Group tax codes: Paid / ITC, Collect family, Exempt
@@ -181,15 +254,18 @@ export function TaxRateCombobox({
   }, [filteredCombinedOptions]);
 
   const selectedCode = taxCodes.find(code => code.rate === value);
-  const selectedCombined = COMBINED_TAX_OPTIONS.find(opt => opt.rate === value);
+  const selectedCombined = isCanada ? COMBINED_TAX_OPTIONS.find(opt => opt.rate === value) : undefined;
+  const selectedLocal = localOptions.find(opt => opt.rate === value);
   
   const displayValue = selectedCombined 
     ? `${selectedCombined.name} (${selectedCombined.rate}%)`
     : selectedCode 
       ? `${selectedCode.name} (${selectedCode.rate}%)`
-      : value !== undefined && value !== null
-        ? `${value}%`
-        : null;
+      : selectedLocal
+        ? `${selectedLocal.name} (${selectedLocal.rate}%)`
+        : value !== undefined && value !== null
+          ? `${value}%`
+          : null;
 
   // Order for display
   const groupOrder = ['Paid / ITC', 'Collect', 'Exempt'];
@@ -241,7 +317,36 @@ export function TaxRateCombobox({
             <CommandEmpty>No tax codes found.</CommandEmpty>
             <ScrollArea className="h-[320px]">
               {/* Combined Provincial Rates */}
-              {showCombinedRates && Object.entries(groupedCombinedOptions).map(([group, options]) => (
+              {/* Country rates (non-Canadian organizations) */}
+              {filteredLocalOptions.length > 0 && (
+                <CommandGroup heading={`${resolvedCountry ? getCountryLocalization(resolvedCountry).name : ''} Rates`.trim()}>
+                  {filteredLocalOptions.map((opt) => {
+                    const isSelected = opt.rate === value;
+                    return (
+                      <CommandItem
+                        key={`local-${opt.code}`}
+                        value={`local-${opt.code}`}
+                        onSelect={() => {
+                          onChange(opt.rate);
+                          setOpen(false);
+                          setSearch('');
+                        }}
+                      >
+                        <Check className={cn('mr-2 h-4 w-4', isSelected ? 'opacity-100' : 'opacity-0')} />
+                        <div className="flex items-center gap-2 flex-1">
+                          <span className="font-medium">{opt.code}</span>
+                          <span className="text-muted-foreground text-xs truncate">{opt.name}</span>
+                        </div>
+                        <Badge variant={opt.rate > 0 ? 'default' : 'outline'} className="text-xs px-1.5 py-0 tabular-nums">
+                          {opt.rate}%
+                        </Badge>
+                      </CommandItem>
+                    );
+                  })}
+                </CommandGroup>
+              )}
+
+              {isCanada && showCombinedRates && Object.entries(groupedCombinedOptions).map(([group, options]) => (
                 options.length > 0 && (
                   <CommandGroup key={group} heading={group}>
                     {options.map((option) => {

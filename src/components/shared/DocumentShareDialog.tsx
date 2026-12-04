@@ -32,7 +32,7 @@ import { format } from 'date-fns';
 import { parseLocalDate } from '@/lib/utils';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
-import { getDocumentLogoUrl } from '@/lib/getDocumentLogo';
+import { getDocumentLogoUrl, getInvoiceLogoWatermark } from '@/lib/getDocumentLogo';
 
 export type DocumentKind =
   | 'quote'
@@ -193,6 +193,7 @@ ${organization.name}`;
         amount: Number(l.amount || 0),
         taxRate: Number(l.tax_rate || 0),
         taxAmount: Number(l.tax_amount || 0),
+        unit: (l as { unit_of_measure?: string | null }).unit_of_measure || undefined,
       })),
       subtotal: Number(document.total),
       taxAmount: 0,
@@ -211,6 +212,7 @@ ${organization.name}`;
       organizationEmail: organization?.email || undefined,
       organizationWebsite: organization?.website || undefined,
       logoUrl: getDocumentLogoUrl(organization, 'invoice') || undefined,
+      logoWatermark: getInvoiceLogoWatermark(organization),
       currency: localization.currency,
       locale: countryCode === 'US' ? 'en-US' : 'en-CA',
     } as any;
