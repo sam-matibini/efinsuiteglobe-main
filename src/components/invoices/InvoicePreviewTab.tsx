@@ -10,6 +10,9 @@ import { format } from 'date-fns';
 import { parseLocalDate } from '@/lib/utils';
 import JsBarcode from 'jsbarcode';
 import { notesDistinctFromPayment } from '@/lib/invoiceDocumentText';
+import { formatLineQuantity, lineBaseAmount } from '@/lib/lineUnits';
+import { getSalesTaxLabels, taxLabelWithRate } from '@/lib/salesTaxLabels';
+import type { InvoiceLogoWatermark } from '@/lib/getDocumentLogo';
 
 interface LineItem {
   description?: string;
@@ -17,6 +20,7 @@ interface LineItem {
   quantity?: number;
   unit_price?: number;
   tax_rate?: number;
+  unit_of_measure?: string | null;
 }
 
 interface CustomField {
@@ -58,6 +62,10 @@ interface InvoicePreviewTabProps {
   buyerSignature?: string | null;
   gstHstRate?: number;
   pstRate?: number;
+  /** Organization country (ISO code or name) — drives VAT vs GST/HST wording. */
+  countryCode?: string;
+  /** Large, faint company logo behind the invoice content. */
+  logoWatermark?: InvoiceLogoWatermark | null;
   showTaxColumn?: boolean;
   balanceDue?: number;
   // New totals breakdown
@@ -141,6 +149,8 @@ export function InvoicePreviewTab({
   buyerSignature,
   gstHstRate = 5,
   pstRate = 7,
+  countryCode,
+  logoWatermark = null,
   showTaxColumn = true,
   balanceDue,
   // New totals breakdown
@@ -193,6 +203,10 @@ export function InvoicePreviewTab({
   const isBillOfSale = documentTitle?.toLowerCase().includes('bill of sale');
   const visibleNotes = notesDistinctFromPayment(notes, showPaymentInstructions ? paymentInstructions : undefined);
 
+  const taxLabels = getSalesTaxLabels(countryCode);
+  const taxName = taxLabels.taxLabel;
+  const effectivePstRate = taxLabels.isCanada ? pstRate : 0;
+
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat(locale, {
       style: 'currency',
@@ -204,7 +218,7 @@ export function InvoicePreviewTab({
     let sub = 0;
     let tax = 0;
     for (const line of lines) {
-      const lineAmount = (Number(line.quantity) || 0) * (Number(line.unit_price) || 0);
+      const lineAmount = lineBaseAmount(line.quantity, line.unit_price, line.unit_of_measure);
       sub += lineAmount;
       const rate = Number(line.tax_rate) || 0;
       tax += lineAmount * (rate / 100);
@@ -283,7 +297,27 @@ export function InvoicePreviewTab({
       )}
 
       {/* A4 proportioned invoice preview */}
-      <Card className="p-6 bg-white border-2 mx-auto" style={{ fontFamily }}>
+      <Card className="p-6 bg-white border-2 mx-auto relative overflow-hidden" style={{ fontFamily }}>
+        {logoWatermark?.logoUrl && (
+          <div
+            aria-hidden="true"
+            data-testid="invoice-logo-watermark"
+            className="pointer-events-none select-none absolute inset-0 z-0 flex items-center justify-center"
+          >
+            <img
+              src={logoWatermark.logoUrl}
+              alt=""
+              className="object-contain"
+              style={{
+                width: `${logoWatermark.size}%`,
+                maxHeight: '80%',
+                opacity: logoWatermark.opacity / 100,
+                filter: 'grayscale(15%)',
+              }}
+            />
+          </div>
+        )}
+        <div className="relative z-[1]">
         {/* Header with Logo - Bill of Sale only shows here, standard invoice integrates into layout */}
         {isBillOfSale && (
           <div className={`mb-4 ${getHeaderAlignmentClass()}`}>
@@ -389,7 +423,7 @@ export function InvoicePreviewTab({
             )}
             {gstHstNumber && (
               <Badge variant="outline" className="text-xs bg-green-50 text-green-700 border-green-200">
-                GST/HST#: {gstHstNumber}
+                {taxLabels.isCanada ? 'GST/HST#' : taxLabels.registrationLabel}: {gstHstNumber}
               </Badge>
             )}
             {pstNumber && (
@@ -454,7 +488,7 @@ export function InvoicePreviewTab({
             </thead>
             <tbody>
               {lines.map((line, index) => {
-                const amount = (Number(line.quantity) || 0) * (Number(line.unit_price) || 0);
+                const amount = lineBaseAmount(line.quantity, line.unit_price, line.unit_of_measure);
                 return (
                   <tr key={index} className="border-t">
                     {showLineNumbers && (
@@ -467,7 +501,7 @@ export function InvoicePreviewTab({
                       )}
                     </td>
                     {showQuantityColumn && (
-                      <td className="p-2 text-xs text-center">{line.quantity}</td>
+                      <td className="p-2 text-xs text-center">{formatLineQuantity(line.quantity, line.unit_of_measure)}</td>
                     )}
                     {showRateColumn && (
                       <td className="p-2 text-xs text-right">{formatCurrency(Number(line.unit_price) || 0)}</td>
@@ -488,8 +522,8 @@ export function InvoicePreviewTab({
           <div className="mb-4 p-2 border rounded-lg" style={{ backgroundColor: `${primaryColor}10`, borderColor: `${primaryColor}30` }}>
             <p className="text-xs font-semibold mb-1" style={{ color: primaryColor }}>Tax Exemptions Applied</p>
             <div className="flex flex-wrap gap-2">
-              {isGstHstExempt && <Badge variant="secondary" className="text-xs">GST/HST Exempt</Badge>}
-              {isPstExempt && <Badge variant="secondary" className="text-xs">PST Exempt</Badge>}
+              {isGstHstExempt && <Badge variant="secondary" className="text-xs">{taxName} Exempt</Badge>}
+              {isPstExempt && taxLabels.isCanada && <Badge variant="secondary" className="text-xs">PST Exempt</Badge>}
             </div>
             {exemptionReason && (
               <p className="text-xs mt-1" style={{ color: `${primaryColor}cc` }}>{exemptionReason}</p>
@@ -524,22 +558,30 @@ export function InvoicePreviewTab({
             )}
             {isBillOfSale ? (
               <>
-                {!isGstHstExempt && (
+                {!isGstHstExempt && taxLabels.isCanada && (
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">GST/HST ({gstHstRate}%):</span>
                     <span>{formatCurrency(isGstHstExempt ? 0 : subtotal * (gstHstRate / 100))}</span>
                   </div>
                 )}
-                {pstRate > 0 && !isPstExempt && (
+                {!isGstHstExempt && !taxLabels.isCanada && (
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground">PST ({pstRate}%):</span>
-                    <span>{formatCurrency(isPstExempt ? 0 : subtotal * (pstRate / 100))}</span>
+                    <span className="text-muted-foreground">{taxLabelWithRate(taxName, lines.map(l => l.tax_rate))}:</span>
+                    <span>{formatCurrency(taxTotal)}</span>
+                  </div>
+                )}
+                {effectivePstRate > 0 && !isPstExempt && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">PST ({effectivePstRate}%):</span>
+                    <span>{formatCurrency(isPstExempt ? 0 : subtotal * (effectivePstRate / 100))}</span>
                   </div>
                 )}
               </>
             ) : (
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Tax:</span>
+                <span className="text-muted-foreground">
+                  {taxLabels.isCanada ? 'Tax' : taxLabelWithRate(taxName, lines.map(l => l.tax_rate))}:
+                </span>
                 <span>{formatCurrency(taxTotal)}</span>
               </div>
             )}
@@ -663,6 +705,7 @@ export function InvoicePreviewTab({
             <p className="text-xs text-muted-foreground mt-1">Powered by eFinSuite Globe</p>
           </div>
         )}
+        </div>
       </Card>
     </div>
   );

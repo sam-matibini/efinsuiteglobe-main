@@ -12973,6 +12973,7 @@ export type Database = {
           quantity: number
           tax_amount: number | null
           tax_rate: number | null
+          unit_of_measure: string | null
           unit_price: number
         }
         Insert: {
@@ -12989,6 +12990,7 @@ export type Database = {
           quantity?: number
           tax_amount?: number | null
           tax_rate?: number | null
+          unit_of_measure?: string | null
           unit_price?: number
         }
         Update: {
@@ -13005,6 +13007,7 @@ export type Database = {
           quantity?: number
           tax_amount?: number | null
           tax_rate?: number | null
+          unit_of_measure?: string | null
           unit_price?: number
         }
         Relationships: [
@@ -15824,6 +15827,9 @@ export type Database = {
           invoice_header_alignment: string | null
           invoice_interac_enabled: boolean | null
           invoice_logo_url: string | null
+          invoice_logo_watermark: boolean
+          invoice_watermark_opacity: number
+          invoice_watermark_size: number
           invoice_next_number: number | null
           invoice_payment_instructions: string | null
           invoice_payment_methods: Json | null
@@ -15968,6 +15974,9 @@ export type Database = {
           invoice_header_alignment?: string | null
           invoice_interac_enabled?: boolean | null
           invoice_logo_url?: string | null
+          invoice_logo_watermark?: boolean
+          invoice_watermark_opacity?: number
+          invoice_watermark_size?: number
           invoice_next_number?: number | null
           invoice_payment_instructions?: string | null
           invoice_payment_methods?: Json | null
@@ -16112,6 +16121,9 @@ export type Database = {
           invoice_header_alignment?: string | null
           invoice_interac_enabled?: boolean | null
           invoice_logo_url?: string | null
+          invoice_logo_watermark?: boolean
+          invoice_watermark_opacity?: number
+          invoice_watermark_size?: number
           invoice_next_number?: number | null
           invoice_payment_instructions?: string | null
           invoice_payment_methods?: Json | null

@@ -9,6 +9,13 @@ import {
 } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
+import { isPercentUnit } from '@/lib/lineUnits';
+
+function formatItemPrice(ps: { selling_price: number; unit_of_measure?: string | null }): string {
+  const value = Number(ps.selling_price) || 0;
+  if (isPercentUnit(ps.unit_of_measure)) return `${value}%`;
+  return value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 
 interface ProductServiceItem {
   id: string;
@@ -17,12 +24,13 @@ interface ProductServiceItem {
   tax_rate: number | null;
   type: 'product' | 'service';
   category: string | null;
+  unit_of_measure?: string | null;
 }
 
 interface DescriptionSearchComboboxProps {
   value: string;
   productsServices: ProductServiceItem[];
-  onSelect: (ps: { name: string; selling_price: number; tax_rate: number | null }) => void;
+  onSelect: (ps: { name: string; selling_price: number; tax_rate: number | null; unit_of_measure?: string | null }) => void;
   onCustom: (desc: string) => void;
   registerProps?: any;
 }
@@ -109,7 +117,7 @@ export function DescriptionSearchCombobox({
                           </Badge>
                         )}
                         <span className="text-xs text-muted-foreground tabular-nums">
-                          ${ps.selling_price.toFixed(2)}
+                          {formatItemPrice(ps)}
                         </span>
                       </div>
                     </button>
@@ -146,7 +154,7 @@ export function DescriptionSearchCombobox({
                           </Badge>
                         )}
                         <span className="text-xs text-muted-foreground tabular-nums">
-                          ${ps.selling_price.toFixed(2)}
+                          {formatItemPrice(ps)}
                         </span>
                       </div>
                     </button>

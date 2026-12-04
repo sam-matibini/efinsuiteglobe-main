@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { InvoiceCustomFieldsSettings } from './InvoiceCustomFieldsSettings';
 import { InvoiceLogoUpload } from './InvoiceLogoUpload';
+import { InvoiceLogoWatermarkSettings } from './InvoiceLogoWatermarkSettings';
 import { BillOfSalePreview } from './BillOfSalePreview';
 
 const TEMPLATE_TYPES = [
@@ -90,6 +91,9 @@ export function InvoiceTemplateSettingsTab() {
   const [invoiceFooter, setInvoiceFooter] = useState('');
   const [invoiceShowLogo, setInvoiceShowLogo] = useState(true);
   const [invoiceLogoUrl, setInvoiceLogoUrl] = useState<string | null>(null);
+  const [logoWatermark, setLogoWatermark] = useState(false);
+  const [watermarkOpacity, setWatermarkOpacity] = useState(8);
+  const [watermarkSize, setWatermarkSize] = useState(70);
   const [invoiceShowPaymentInstructions, setInvoiceShowPaymentInstructions] = useState(true);
   const [invoicePaymentInstructions, setInvoicePaymentInstructions] = useState('');
 
@@ -130,6 +134,9 @@ export function InvoiceTemplateSettingsTab() {
       setInvoiceFooter(organization.invoice_footer || '');
       setInvoiceShowLogo(organization.invoice_show_logo ?? true);
       setInvoiceLogoUrl((org.invoice_logo_url as string) || null);
+      setLogoWatermark((org.invoice_logo_watermark as boolean) ?? false);
+      setWatermarkOpacity((org.invoice_watermark_opacity as number) ?? 8);
+      setWatermarkSize((org.invoice_watermark_size as number) ?? 70);
       setInvoiceShowPaymentInstructions(organization.invoice_show_payment_instructions ?? true);
       setInvoicePaymentInstructions(organization.invoice_payment_instructions || '');
       
@@ -173,6 +180,9 @@ export function InvoiceTemplateSettingsTab() {
           invoice_footer: invoiceFooter || null,
           invoice_show_logo: invoiceShowLogo,
           invoice_logo_url: invoiceLogoUrl,
+          invoice_logo_watermark: logoWatermark,
+          invoice_watermark_opacity: watermarkOpacity,
+          invoice_watermark_size: watermarkSize,
           invoice_show_payment_instructions: invoiceShowPaymentInstructions,
           invoice_payment_instructions: invoicePaymentInstructions || null,
           
@@ -382,6 +392,18 @@ export function InvoiceTemplateSettingsTab() {
                   });
               }
             }}
+          />
+        </div>
+
+        <div className="mb-6">
+          <InvoiceLogoWatermarkSettings
+            enabled={logoWatermark}
+            opacity={watermarkOpacity}
+            size={watermarkSize}
+            logoUrl={invoiceLogoUrl || organization.logo_url || null}
+            onEnabledChange={setLogoWatermark}
+            onOpacityChange={setWatermarkOpacity}
+            onSizeChange={setWatermarkSize}
           />
         </div>
 

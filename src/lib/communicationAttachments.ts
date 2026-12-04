@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { supabase } from '@/integrations/supabase/client';
 import { generateInvoicePdfDoc } from '@/lib/generateInvoicePdf';
+import { getInvoiceLogoWatermark } from '@/lib/getDocumentLogo';
 import { generatePayStubPdf, type PayStubData } from '@/lib/generatePayStubPdf';
 import { parseLocalDate } from '@/lib/utils';
 
@@ -75,6 +76,7 @@ async function buildInvoiceBlob(invoiceId: string, organization: any): Promise<{
       taxRate: l.tax_rate != null ? Number(l.tax_rate) : undefined,
       taxAmount: l.tax_amount != null ? Number(l.tax_amount) : undefined,
       notes: l.notes || undefined,
+      unit: l.unit_of_measure || undefined,
     })),
     subtotal: Number((invoice as any).subtotal),
     taxAmount: Number((invoice as any).tax_amount),
@@ -95,6 +97,7 @@ async function buildInvoiceBlob(invoiceId: string, organization: any): Promise<{
     organizationEmail: organization?.email || undefined,
     organizationWebsite: organization?.website || undefined,
     logoUrl: organization?.logo_url || undefined,
+    logoWatermark: getInvoiceLogoWatermark(organization),
     currency: organization?.currency || 'CAD',
   });
 

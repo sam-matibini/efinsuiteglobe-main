@@ -18,7 +18,7 @@ import { useSalesTaxSettings } from '@/hooks/useSalesTax';
 import { InvoicePreviewTab } from './InvoicePreviewTab';
 import { getCountryLocalization } from '@/data/countryLocalizations';
 import { getLocaleForCountry } from '@/lib/localizedCurrencyFormatter';
-import { getDocumentLogoUrl } from '@/lib/getDocumentLogo';
+import { getDocumentLogoUrl, getInvoiceLogoWatermark } from '@/lib/getDocumentLogo';
 import { supabase } from '@/integrations/supabase/client';
 import { useDefaultSignature } from '@/hooks/useUserSignatures';
 import { usePaymentLinks } from '@/hooks/usePaymentLinks';
@@ -332,6 +332,7 @@ export function InvoiceDetailPanel({
             unit_price: line.unit_price,
             tax_rate: line.tax_rate || 0,
             notes: (line as any).notes || undefined,
+            unit_of_measure: line.unit_of_measure || undefined,
           }))}
           notes={invoice.notes || undefined}
           terms={invoice.terms || undefined}
@@ -358,6 +359,8 @@ export function InvoiceDetailPanel({
           buyerSignature={extendedInvoice.buyer_signature_data || undefined}
           gstHstRate={taxSettings?.gst_rate ?? 5}
           pstRate={taxSettings?.pst_rate ?? 0}
+          countryCode={organization?.country || undefined}
+          logoWatermark={getInvoiceLogoWatermark(organization)}
           showTaxColumn={organization?.invoice_show_tax_column ?? true}
           balanceDue={invoice.balance_due}
           templateStyle={(organization?.invoice_template_style as 'modern' | 'classic' | 'minimal' | 'bold') ?? 'modern'}

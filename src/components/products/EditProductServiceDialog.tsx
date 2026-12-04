@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
+import { UNIT_OF_MEASURE_OPTIONS, isPercentUnit, normalizeUnitOfMeasure } from '@/lib/lineUnits';
 import {
   Select,
   SelectContent,
@@ -84,7 +85,7 @@ export function EditProductServiceDialog({
       setDescription(product.description || '');
       setSellingPrice(product.selling_price.toString());
       setCostPrice(product.cost_price?.toString() || '');
-      setUnitOfMeasure(product.unit_of_measure || 'each');
+      setUnitOfMeasure(normalizeUnitOfMeasure(product.unit_of_measure));
       setIsTaxable(product.is_taxable ?? true);
       setTaxRate(product.tax_rate?.toString() || '');
       setIncomeAccountId(product.income_account_id || '');
@@ -223,7 +224,7 @@ export function EditProductServiceDialog({
 
           <div className="grid grid-cols-3 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="sellingPrice">Selling Price *</Label>
+              <Label htmlFor="sellingPrice">{isPercentUnit(unitOfMeasure) ? 'Percentage Rate (%) *' : 'Selling Price *'}</Label>
               <Input
                 id="sellingPrice"
                 type="number"
@@ -231,7 +232,7 @@ export function EditProductServiceDialog({
                 min="0"
                 value={sellingPrice}
                 onChange={(e) => setSellingPrice(e.target.value)}
-                placeholder="0.00"
+                placeholder={isPercentUnit(unitOfMeasure) ? 'e.g., 10' : '0.00'}
                 required
               />
             </div>
@@ -254,18 +255,21 @@ export function EditProductServiceDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="each">Each</SelectItem>
-                  <SelectItem value="hour">Hour</SelectItem>
-                  <SelectItem value="day">Day</SelectItem>
-                  <SelectItem value="kg">Kilogram</SelectItem>
-                  <SelectItem value="lb">Pound</SelectItem>
-                  <SelectItem value="unit">Unit</SelectItem>
-                  <SelectItem value="box">Box</SelectItem>
-                  <SelectItem value="case">Case</SelectItem>
+                  {UNIT_OF_MEASURE_OPTIONS.map((u) => (
+                    <SelectItem key={u.value} value={u.value}>{u.label}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
           </div>
+
+          {isPercentUnit(unitOfMeasure) && (
+            <p className="text-xs text-muted-foreground -mt-2 rounded-md border border-dashed p-2">
+              Charged as a percentage of a base amount. On an invoice the Qty column takes the percentage and the
+              Rate column takes the base amount (e.g., 10% commission on security services, or pension recovery
+              claimed as a percentage of the services billed).
+            </p>
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="category">Category</Label>

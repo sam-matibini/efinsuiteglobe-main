@@ -32,7 +32,7 @@ import { format } from 'date-fns';
 import { parseLocalDate } from '@/lib/utils';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
-import { getDocumentLogoUrl } from '@/lib/getDocumentLogo';
+import { getDocumentLogoUrl, getInvoiceLogoWatermark } from '@/lib/getDocumentLogo';
 import { isNpoIndustry } from '@/data/industries';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useInvoicePaymentLink, type InvoicePayLink } from '@/hooks/useInvoicePaymentLink';
@@ -245,6 +245,8 @@ ${organization.name}`;
         amount: line.amount,
         taxRate: line.tax_rate || 0,
         taxAmount: line.tax_amount || 0,
+        notes: line.notes || undefined,
+        unit: line.unit_of_measure || undefined,
       })),
       subtotal: Number(invoice.subtotal),
       taxAmount: Number(invoice.tax_amount),
@@ -265,6 +267,7 @@ ${organization.name}`;
       organizationWebsite: organization?.website || undefined,
       // Logo - use centralized document logo resolver
       logoUrl: getDocumentLogoUrl(organization, 'invoice') || undefined,
+      logoWatermark: getInvoiceLogoWatermark(organization),
       currency: localization.currency,
       locale: countryCode === 'US' ? 'en-US' : 'en-CA',
       // Tax registration numbers
