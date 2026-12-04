@@ -2,6 +2,7 @@ import { Droplets } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Slider } from '@/components/ui/slider';
+import { useLogoWithoutBackground } from '@/hooks/useLogoWithoutBackground';
 
 interface InvoiceLogoWatermarkSettingsProps {
   enabled: boolean;
@@ -27,6 +28,7 @@ export function InvoiceLogoWatermarkSettings({
   onOpacityChange,
   onSizeChange,
 }: InvoiceLogoWatermarkSettingsProps) {
+  const cleanLogo = useLogoWithoutBackground(logoUrl);
   return (
     <div className="rounded-lg border p-4 space-y-4">
       <div className="flex items-center justify-between gap-4">
@@ -37,7 +39,7 @@ export function InvoiceLogoWatermarkSettings({
           </p>
           <p className="text-xs text-muted-foreground">
             Print your company logo large and faint in the centre of every invoice page — on screen, in PDFs and in
-            shared copies.
+            shared copies. A solid background behind the logo is removed automatically.
           </p>
         </div>
         <Switch
@@ -94,7 +96,7 @@ export function InvoiceLogoWatermarkSettings({
           >
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
               <img
-                src={logoUrl}
+                src={cleanLogo || logoUrl}
                 alt=""
                 className="object-contain"
                 style={{ width: `${size}%`, maxHeight: '70%', opacity: opacity / 100 }}

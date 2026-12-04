@@ -13,6 +13,7 @@ import { notesDistinctFromPayment } from '@/lib/invoiceDocumentText';
 import { formatLineQuantity, lineBaseAmount } from '@/lib/lineUnits';
 import { getSalesTaxLabels, taxLabelWithRate } from '@/lib/salesTaxLabels';
 import type { InvoiceLogoWatermark } from '@/lib/getDocumentLogo';
+import { useLogoWithoutBackground } from '@/hooks/useLogoWithoutBackground';
 
 interface LineItem {
   description?: string;
@@ -203,6 +204,7 @@ export function InvoicePreviewTab({
   const isBillOfSale = documentTitle?.toLowerCase().includes('bill of sale');
   const visibleNotes = notesDistinctFromPayment(notes, showPaymentInstructions ? paymentInstructions : undefined);
 
+  const watermarkSrc = useLogoWithoutBackground(logoWatermark?.logoUrl);
   const taxLabels = getSalesTaxLabels(countryCode);
   const taxName = taxLabels.taxLabel;
   const effectivePstRate = taxLabels.isCanada ? pstRate : 0;
@@ -305,7 +307,7 @@ export function InvoicePreviewTab({
             className="pointer-events-none select-none absolute inset-0 z-0 flex items-center justify-center"
           >
             <img
-              src={logoWatermark.logoUrl}
+              src={watermarkSrc || logoWatermark.logoUrl}
               alt=""
               className="object-contain"
               style={{

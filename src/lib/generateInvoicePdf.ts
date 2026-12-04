@@ -3,6 +3,7 @@ import { notesDistinctFromPayment } from './invoiceDocumentText';
 import { formatLineQuantity } from './lineUnits';
 import { getSalesTaxLabels, taxLabelWithRate, type SalesTaxLabels } from './salesTaxLabels';
 import { addLogoWatermark } from './print/logoWatermark';
+import { logoWithoutBackground } from './print/logoBackground';
 
 function wrappedPdfLines(doc: jsPDF, text: string, width: number): string[] {
   return doc.splitTextToSize(text, Math.max(width, 24)) as string[];
@@ -177,7 +178,9 @@ export async function generateInvoicePdfDoc(invoice: InvoiceData): Promise<jsPDF
   if (invoice.logoWatermark?.logoUrl) {
     try {
       const src = invoice.logoWatermark.logoUrl;
-      const dataUrl = src.startsWith('data:image/') ? src : await loadImageAsBase64(src);
+      const raw = src.startsWith('data:image/') ? src : await loadImageAsBase64(src);
+      // Strip a solid background (e.g. a dark square) so only the mark shows.
+      const dataUrl = raw ? await logoWithoutBackground(raw) : raw;
       if (dataUrl) {
         const dims = getImageDimensions(dataUrl);
         addLogoWatermark(doc, {
@@ -927,8 +930,8 @@ async function generateStandardInvoicePdf(
     colX += 8;
   }
   doc.text('Description', colX, yPos);
-  if (showQty) doc.text('Qty', margin + 85, yPos, { align: 'center' });
-  if (showRate) doc.text('Price', margin + 105, yPos, { align: 'right' });
+  if (showQty) doc.text('Qty', margin + 84, yPos, { align: 'right' });
+  if (showRate) doc.text('Price', margin + 110, yPos, { align: 'right' });
   doc.text('Tax', margin + 125, yPos, { align: 'right' });
   doc.text('Amount', pageWidth - margin - 2, yPos, { align: 'right' });
 
@@ -953,8 +956,8 @@ async function generateStandardInvoicePdf(
     descriptionLines.forEach((part, lineIndex) => {
       doc.text(part, lineX, yPos + lineIndex * 3.2);
     });
-    if (showQty) doc.text(formatLineQuantity(line.quantity, line.unit), margin + 85, yPos, { align: 'center' });
-    if (showRate) doc.text(formatCurrency(line.unitPrice), margin + 105, yPos, { align: 'right' });
+    if (showQty) doc.text(formatLineQuantity(line.quantity, line.unit), margin + 84, yPos, { align: 'right' });
+    if (showRate) doc.text(formatCurrency(line.unitPrice), margin + 110, yPos, { align: 'right' });
     doc.text(line.taxRate ? `${line.taxRate}%` : '-', margin + 125, yPos, { align: 'right' });
     doc.text(formatCurrency(line.amount), pageWidth - margin - 2, yPos, { align: 'right' });
 
